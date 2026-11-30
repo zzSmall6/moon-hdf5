@@ -7,7 +7,8 @@ fn Hdf5File::prepare_shrunk_storage(
   dimensions : Array[UInt64],
 ) -> (Bytes, ChunkSpacePatch?) raise Hdf5Error {
   guard metadata.layout.chunk_index is BTreeV1 ||
-    metadata.layout.chunk_index is BTreeV2(_) else {
+    metadata.layout.chunk_index is BTreeV2(_) ||
+    metadata.layout.chunk_index is ExtensibleArray(_) else {
     return (self.bytes, None)
   }
   let mut shrinking = false
@@ -46,7 +47,11 @@ fn Hdf5File::prepare_shrunk_storage(
   )
   let kept : Array[RawChunkRecord] = []
   state.released.clear()
+  let absent = btree_v1_undefined_address(self.superblock.offset_size)
   for record in records {
+    if record.address == absent {
+      continue
+    }
     let mut outside = false
     for axis in 0..<dimensions.length() {
       if record.offsets[axis] >= dimensions[axis] {
@@ -65,6 +70,12 @@ fn Hdf5File::prepare_shrunk_storage(
   }
   if state.released.is_empty() {
     return (self.bytes, None)
+  }
+  if metadata.layout.chunk_index is ExtensibleArray(_) {
+    return (
+      self.clear_shrunk_array_records(metadata, records, dimensions),
+      Some(state),
+    )
   }
   let tail = @buffer.Buffer::Buffer()
   let offset = next_aligned_tail_start(

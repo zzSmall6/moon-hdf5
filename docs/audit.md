@@ -106,3 +106,17 @@ continued writing. Rebuilt v2 trees retain original record widths; v1 trees
 emit a valid empty root when no chunks remain. Partial-chunk and extensible-array
 reclamation, discarded index pages and vlen heaps remain outside this change.
 The package version remains 0.4.3; no MoonCakes publication is made.
+
+## Post-release: aligned extensible-array shrinking
+
+Aligned pure shrinking now clears removed extensible-array slots and returns
+their raw payloads under the same conservative eligibility checks. Four tests
+bring the total to 546 per target, including empty slots, finite-axis shrink,
+zero extents, regrowth/patching and reference/partial-chunk exclusions.
+`verify_shrink_array.py` checks 4-/8-byte files, user blocks, compression,
+non-leading unlimited dimensions and sparse paged blocks, then uses HDF5 1.14.6
+to regrow/write/reopen the files. HDF5's swapped-axis chunk enumeration exposes
+flattened coordinates, so the verifier derives expected removed entries from
+the known slot order and checks values independently. Metadata blocks and
+bitmaps remain allocated; partial-chunk and heap/index reclamation are deferred.
+No package publication accompanies this change.

@@ -8,6 +8,12 @@ fn main {
         [2UL, 4UL]
       } else if args[4] == "empty" {
         [0UL, 4UL]
+      } else if args[4] == "paged-small" {
+        [131072UL]
+      } else if args[4] == "paged-large" {
+        [200000UL]
+      } else if args[4] == "swizzled-small" {
+        [4UL, 2UL]
       } else {
         [4UL, 4UL]
       }

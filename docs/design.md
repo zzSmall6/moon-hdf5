@@ -262,8 +262,13 @@ rebuilt without fully removed chunks, the dataspace is rewritten, then removed
 payloads are returned to the raw manager. Retained chunks preserve bytes and
 addresses; v2 record widths remain unchanged. Zero extents use valid empty
 trees. Regrowth reads removed regions as fill. Old index pages remain allocated.
-Mixed growth/shrink, partial chunks and extensible arrays retain their existing
-dataspace-only shrink path.
+Extensible-array shrinking clears removed address/size/mask slots in place,
+updates each affected block/page checksum and recomputes the highest retained
+slot in the header. Allocated metadata blocks, page bitmap bits and realized
+element counts remain intact for reuse after regrowth. Empty slots do not
+release bytes. Original maximum-dimension geometry determines slot order, so
+finite-axis shrinking and non-leading unlimited dimensions remain consistent.
+Mixed growth/shrink and partial chunks retain the dataspace-only shrink path.
 
 ## Errors and verification
 

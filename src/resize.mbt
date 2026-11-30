@@ -36,10 +36,11 @@ fn encode_resized_dataspace(
 /// append-only object-header continuation path. Existing chunks keep their
 /// coordinates and values; newly exposed elements are read as the dataset fill
 /// value. Shrinking only changes the visible extent, so hidden chunks remain
-/// allocated unless conservative aligned B-tree reclamation is available.
+/// allocated unless conservative aligned index reclamation is available.
 /// With a persistent aggregate raw manager, fixed-width reference-free files
 /// can remove whole chunks outside a smaller chunk-aligned extent from v1/v2
-/// B-tree indexes and return their payloads. Other shrink paths retain storage.
+/// B-tree or extensible-array indexes and return their payloads. Other shrink
+/// paths retain storage; extensible-array metadata blocks remain allocated.
 ///
 /// Only bytes-backed files and chunked datasets with an extensible-array,
 /// version-2 B-tree or legacy version-1 B-tree index are supported. Each new
