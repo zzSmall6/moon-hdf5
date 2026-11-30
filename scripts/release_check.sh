@@ -327,6 +327,7 @@ if [ "${SKIP_H5PY:-0}" != "1" ]; then
   "$python" scripts/verify_deletion_space.py
   "$python" scripts/verify_shrink_space.py
   "$python" scripts/verify_shrink_array.py
+  "$python" scripts/verify_partial_shrink.py
 fi
 
 echo "Release checks passed."

@@ -50,7 +50,8 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   Chunk patches reuse free regions and return replaced bytes or shrink tails.
   Object deletion reclaims eligible fixed-width dataset payloads conservatively;
   reference-bearing files and vlen data retain storage.
-  Chunk-aligned B-tree/extensible-array shrinking returns removed chunk payloads.
+  Shrinking clears removed values, prunes chunk indexes and can return removed
+  payloads; heap-backed/reference datatype shrinking is explicitly rejected.
   `set_file_space_reserve(bytes)` creates a new persistent raw manager with a
   zero-filled reserve; shared-message output must be disabled.
 
@@ -81,7 +82,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-546 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+549 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 
 ## License

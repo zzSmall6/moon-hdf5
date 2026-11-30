@@ -143,7 +143,7 @@ test "sparse array shrink ignores empty slots and reuses removed storage" {
 }
 
 ///|
-test "array reference files and partial chunks retain conservative shrink behavior" {
+test "array reference files retain storage while partial shrinking reclaims whole chunks" {
   for references in [false, true] {
     let writer = Hdf5Writer::new()
     writer.set_file_space_reserve(8192)
@@ -160,6 +160,13 @@ test "array reference files and partial chunks retain conservative shrink behavi
     let file = Hdf5File::parse(writer.encode())
     let shape = if references { [4UL, 4UL] } else { [5UL, 4UL] }
     let shrunk = Hdf5File::parse(file.resize_dataset("/data", shape))
-    assert_eq(allocation_free_total(shrunk), 8192UL)
+    assert_eq(
+      allocation_free_total(shrunk),
+      if references {
+        8192UL
+      } else {
+        8224UL
+      },
+    )
   }
 }

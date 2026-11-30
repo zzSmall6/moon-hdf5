@@ -268,7 +268,14 @@ slot in the header. Allocated metadata blocks, page bitmap bits and realized
 element counts remain intact for reuse after regrowth. Empty slots do not
 release bytes. Original maximum-dimension geometry determines slot order, so
 finite-axis shrinking and non-leading unlimited dimensions remain consistent.
-Mixed growth/shrink and partial chunks retain the dataspace-only shrink path.
+Partial chunks are sanitized before index pruning: the old raw payload is
+materialized, removed elements are replaced by the effective fill bytes, and
+the existing chunk patch path re-encodes the affected image. This preserves
+datatype bit layouts without converting surviving values through `Double`.
+Index pruning also runs without a manager, leaving removed payloads untracked
+rather than exposing stale records on regrowth. Mixed resize keeps the old/new
+extent intersection. Shrinking heap-backed/reference datatypes is rejected
+until their lifetime and fill semantics are implemented explicitly.
 
 ## Errors and verification
 

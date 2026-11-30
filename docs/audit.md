@@ -120,3 +120,15 @@ flattened coordinates, so the verifier derives expected removed entries from
 the known slot order and checks values independently. Metadata blocks and
 bitmaps remain allocated; partial-chunk and heap/index reclamation are deferred.
 No package publication accompanies this change.
+
+## 1.0 preparation: partial-chunk resize semantics
+
+Fixed-width shrinking now clears removed partial-chunk values before pruning
+indexes, even without a persistent manager; mixed resize keeps the extent
+intersection. Heap-backed/reference datatype shrinking is explicitly rejected.
+Three tests bring the suite to 549 per target. `verify_partial_shrink.py` checks
+v1/v2 B-trees and extensible arrays, filtering, manager/no-manager files, regrowth
+fills and continued HDF5 writes. Remaining raw bits are patched without a
+decoded floating-point round trip. Partial sanitization materializes the old
+payload; bounded-memory partial resize is not claimed. This is one 1.0 gate,
+not a declaration of complete libhdf5 compatibility.

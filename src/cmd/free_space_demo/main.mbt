@@ -8,6 +8,10 @@ fn main {
         [2UL, 4UL]
       } else if args[4] == "empty" {
         [0UL, 4UL]
+      } else if args[4] == "partial" {
+        [3UL, 3UL]
+      } else if args[4] == "mixed" {
+        [3UL, 6UL]
       } else if args[4] == "paged-small" {
         [131072UL]
       } else if args[4] == "paged-large" {

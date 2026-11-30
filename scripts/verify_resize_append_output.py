@@ -47,7 +47,7 @@ def verify(path: Path) -> None:
         ]
 
         np.testing.assert_array_equal(handle["resized"][:], [10, 20, -1, -1, -1])
-        np.testing.assert_array_equal(handle["hidden"][:], [1, 2, 3, 4])
+        np.testing.assert_array_equal(handle["hidden"][:], [1, 2, -1, -1])
 
     print(
         f"Verified {path} with h5py {h5py.__version__} "

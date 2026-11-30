@@ -13,24 +13,14 @@ fn Hdf5File::prepare_shrunk_storage(
   }
   let mut shrinking = false
   for axis in 0..<dimensions.length() {
-    if dimensions[axis] > metadata.dataspace.dimensions[axis] {
-      return (self.bytes, None)
-    }
     if dimensions[axis] < metadata.dataspace.dimensions[axis] {
-      if dimensions[axis] % metadata.layout.chunk_dimensions[axis].to_uint64() !=
-        0UL {
-        return (self.bytes, None)
-      }
       shrinking = true
     }
   }
   if !shrinking {
     return (self.bytes, None)
   }
-  let state = match self.prepare_deleted_storage(node) {
-    Some(state) => state
-    None => return (self.bytes, None)
-  }
+  let state = self.prepare_deleted_storage(node)
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
@@ -46,7 +36,10 @@ fn Hdf5File::prepare_shrunk_storage(
     self.superblock.base_address,
   )
   let kept : Array[RawChunkRecord] = []
-  state.released.clear()
+  let removed : Array[Hdf5FreeSection] = []
+  if state is Some(state) {
+    state.released.clear()
+  }
   let absent = btree_v1_undefined_address(self.superblock.offset_size)
   for record in records {
     if record.address == absent {
@@ -59,7 +52,7 @@ fn Hdf5File::prepare_shrunk_storage(
       }
     }
     if outside {
-      state.released.push({
+      removed.push({
         address: record.address,
         size: record.size,
         section_type: 0,
@@ -68,13 +61,18 @@ fn Hdf5File::prepare_shrunk_storage(
       kept.push(record)
     }
   }
-  if state.released.is_empty() {
+  if removed.is_empty() {
     return (self.bytes, None)
+  }
+  if state is Some(state) {
+    for section in removed {
+      state.released.push(section)
+    }
   }
   if metadata.layout.chunk_index is ExtensibleArray(_) {
     return (
       self.clear_shrunk_array_records(metadata, records, dimensions),
-      Some(state),
+      state,
     )
   }
   let tail = @buffer.Buffer::Buffer()
@@ -194,5 +192,5 @@ fn Hdf5File::prepare_shrunk_storage(
       message.checksum_offset,
     )
   }
-  (self.finish_appended_image(output, tail), Some(state))
+  (self.finish_appended_image(output, tail), state)
 }

@@ -35,12 +35,13 @@ fn encode_resized_dataspace(
 /// index kind are preserved. The dataspace is rewritten through the normal
 /// append-only object-header continuation path. Existing chunks keep their
 /// coordinates and values; newly exposed elements are read as the dataset fill
-/// value. Shrinking only changes the visible extent, so hidden chunks remain
-/// allocated unless conservative aligned index reclamation is available.
-/// With a persistent aggregate raw manager, fixed-width reference-free files
-/// can remove whole chunks outside a smaller chunk-aligned extent from v1/v2
-/// B-tree or extensible-array indexes and return their payloads. Other shrink
-/// paths retain storage; extensible-array metadata blocks remain allocated.
+/// value. Shrinking discards values outside the new extent, including partial
+/// chunks, and removes fully excluded chunks from v1/v2 B-tree or extensible-
+/// array indexes. A persistent aggregate raw manager enables conservative
+/// payload reclamation; otherwise unreferenced bytes remain allocated.
+/// Heap-backed and reference datatype shrinking is explicitly rejected.
+/// Index metadata remains allocated. Mixed growth/shrink retains only the
+/// intersection of the old and new extents.
 ///
 /// Only bytes-backed files and chunked datasets with an extensible-array,
 /// version-2 B-tree or legacy version-1 B-tree index are supported. Each new
@@ -50,6 +51,16 @@ pub fn Hdf5File::resize_dataset(
   self : Hdf5File,
   path : String,
   dimensions : Array[UInt64],
+) -> Bytes raise Hdf5Error {
+  self.resize_dataset_impl(path, dimensions, true)
+}
+
+///|
+fn Hdf5File::resize_dataset_impl(
+  self : Hdf5File,
+  path : String,
+  dimensions : Array[UInt64],
+  sanitize : Bool,
 ) -> Bytes raise Hdf5Error {
   guard self.source is None else {
     raise InvalidArgument("dataset resize requires a bytes-backed Hdf5File")
@@ -89,10 +100,24 @@ pub fn Hdf5File::resize_dataset(
   if dimensions == metadata.dataspace.dimensions {
     return self.bytes
   }
+  if sanitize {
+    let sanitized = self.sanitize_partial_shrink(header, metadata, dimensions)
+    if sanitized != self.bytes {
+      let file = Hdf5File::{
+        bytes: sanitized,
+        superblock: parse_superblock(sanitized),
+        source: None,
+        shared_messages: self.shared_messages,
+        custom_filters: self.custom_filters,
+        external_sources: self.external_sources,
+      }
+      return file.resize_dataset_impl(path, dimensions, false)
+    }
+  }
   let (prepared, reclaimed) = self.prepare_shrunk_storage(
     node, header, metadata, dimensions,
   )
-  if reclaimed is Some(_) {
+  if prepared != self.bytes {
     let file = Hdf5File::parse(prepared)
     let updated = file.object_header_at(node.address)
     let plan = object_header_rewrite_plan(
