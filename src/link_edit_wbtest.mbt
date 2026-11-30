@@ -579,6 +579,22 @@ test "dense link creation order uses the full link-info field" {
   let rebuilt_header = rebuilt_file.object_header_at(node.address)
   let parsed = rebuilt_file.editable_links(rebuilt_header)
   assert_eq(parsed[8].creation_order, 70000UL)
+  links[8] = { link: links[8].link, creation_order: 0xFFFFFFFFFFFFFFFFUL, }
+  let rejected = try {
+    file.write_rebuilt_links(
+      node.address,
+      header,
+      links,
+      @buffer.Buffer::Buffer(),
+    )
+    |> ignore
+    false
+  } catch {
+    UnsupportedFeature(_) => true
+    _ => false
+  }
+  assert_true(rejected)
+  assert_eq(file.editable_links(header)[8].creation_order, 8UL)
 }
 
 ///|

@@ -256,11 +256,11 @@ or virtual datasets, and implicit-index storage are also excluded conservatively
 Other reachable dataset payloads are checked for overlapping raw regions.
 Deleting a link alone or a group does not reclaim payloads.
 
-Pure shrinking of v1/v2 B-tree datasets can use the same conservative eligibility
-checks. When every reduced dimension lands on a chunk boundary, the index is
-rebuilt without fully removed chunks, the dataspace is rewritten, then removed
-payloads are returned to the raw manager. Retained chunks preserve bytes and
-addresses; v2 record widths remain unchanged. Zero extents use valid empty
+Shrinking v1/v2 B-tree datasets uses the same conservative eligibility checks
+for raw-space reclamation. The index is rebuilt without fully removed chunks,
+the dataspace is rewritten, then eligible removed payloads are returned to the
+raw manager. Chunk-aligned shrinking preserves retained bytes and addresses;
+v2 record widths remain unchanged. Zero extents use valid empty
 trees. Regrowth reads removed regions as fill. Old index pages remain allocated.
 Extensible-array shrinking clears removed address/size/mask slots in place,
 updates each affected block/page checksum and recomputes the highest retained
@@ -276,6 +276,15 @@ Index pruning also runs without a manager, leaving removed payloads untracked
 rather than exposing stale records on regrowth. Mixed resize keeps the old/new
 extent intersection. Shrinking heap-backed/reference datatypes is rejected
 until their lifetime and fill semantics are implemented explicitly.
+
+Writer-produced groups include group-info messages and store the next unused
+link creation order. Shared-message output includes checksummed SOHM lists
+with type-seeded hashes, heap IDs and reference counts. Its minimum sharing
+size is set to UInt32 maximum: HDF5 can maintain existing shared messages,
+but stores newly created messages locally. Continued-write checks create,
+rename and delete links, replace attributes, rewrite data, reopen with HDF5
+and read the resulting file with MoonBit. Shared messages and new-file raw
+reserves remain mutually exclusive.
 
 ## Errors and verification
 

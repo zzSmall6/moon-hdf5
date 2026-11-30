@@ -797,6 +797,7 @@ priv struct WritableSharedHeap {
   message_types : Int32
   address : UInt64
   messages : Array[Bytes]
+  index_address : UInt64
 }
 
 ///|
@@ -8336,7 +8337,7 @@ fn encode_dense_storage_info(
   buffer.write_byte(b'\x00')
   buffer.write_byte(b'\x03')
   if group {
-    buffer.write_uint64_le(max_creation_order)
+    buffer.write_uint64_le(max_creation_order + 1UL)
   } else {
     buffer.write_uint16_le(max_creation_order.to_uint16())
   }
@@ -9712,11 +9713,13 @@ fn encode_writer_shared_table(heaps : Array[WritableSharedHeap]) -> Bytes {
     buffer.write_byte(b'\x00')
     buffer.write_byte(b'\x00')
     buffer.write_uint16_le(heap.message_types.to_uint16())
-    buffer.write_uint_le(0U)
-    buffer.write_uint16_le(65535U.to_uint16())
+    buffer.write_uint_le(0xFFFFFFFFU)
+    buffer.write_uint16_le(
+      writer_shared_list_capacity(heap.messages.length()).to_uint16(),
+    )
     buffer.write_uint16_le(0U.to_uint16())
     buffer.write_uint16_le(heap.messages.length().to_uint16())
-    buffer.write_uint64_le(0xFFFFFFFFFFFFFFFFUL)
+    buffer.write_uint64_le(heap.index_address)
     buffer.write_uint64_le(heap.address)
   }
   buffer.write_uint_le(metadata_checksum(buffer.to_bytes(), 0, buffer.length()))
@@ -10576,9 +10579,7 @@ fn Hdf5Writer::object_payload(
   let buffer = @buffer.Buffer::Buffer()
   match object.kind {
     WritableGroup => {
-      if self.raw_space_reserve > 0 {
-        write_header_message(buffer, 0x0A, b"\x00\x00")
-      }
+      write_header_message(buffer, 0x0A, b"\x00\x00")
       let entries = self.dense_link_entries(object, objects, track_order=true)
       if writer_dense_entries_fit(entries, kind=WritableDenseLinks) {
         let (heap_address, index_address, order_index_address) = writer_dense_addresses(
@@ -11875,8 +11876,10 @@ fn assign_writable_addresses(
         message_types: 1 << 5,
         address: heap_address,
         messages: fill_messages,
+        index_address: writer_align(next_address + heap_bytes.length()).to_uint64(),
       })
-      next_address = writer_align(next_address + heap_bytes.length())
+      next_address = writer_align(next_address + heap_bytes.length()) +
+        writer_align(writer_shared_list_size(fill_messages.length()))
     }
     let mut filter_ids : Array[Bytes] = []
     if filter_messages.length() > 0 {
@@ -11889,8 +11892,10 @@ fn assign_writable_addresses(
         message_types: 1 << 0x0B,
         address: heap_address,
         messages: filter_messages,
+        index_address: writer_align(next_address + heap_bytes.length()).to_uint64(),
       })
-      next_address = writer_align(next_address + heap_bytes.length())
+      next_address = writer_align(next_address + heap_bytes.length()) +
+        writer_align(writer_shared_list_size(filter_messages.length()))
     }
     let mut attribute_ids : Array[Bytes] = []
     if attribute_messages.length() > 0 {
@@ -11903,8 +11908,10 @@ fn assign_writable_addresses(
         message_types: 1 << 0x0C,
         address: heap_address,
         messages: attribute_messages,
+        index_address: writer_align(next_address + heap_bytes.length()).to_uint64(),
       })
-      next_address = writer_align(next_address + heap_bytes.length())
+      next_address = writer_align(next_address + heap_bytes.length()) +
+        writer_align(writer_shared_list_size(attribute_messages.length()))
     }
     let resolved_fills : Array[WritableSharedFill] = []
     for index in 0..<fills.length() {
@@ -12294,7 +12301,9 @@ pub fn Hdf5Writer::write_to(
         }
       }
       writer_sink_write_at(sink, self.user_block_size, heap.address, heap_bytes)
-      let end = writer_align(heap.address.to_int() + heap_bytes.length())
+      let list = encode_writer_shared_list(shared, heap, ids)
+      writer_sink_write_at(sink, self.user_block_size, heap.index_address, list)
+      let end = writer_align(heap.index_address.to_int() + list.length())
       if end > eof {
         eof = end
       }

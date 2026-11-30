@@ -583,7 +583,11 @@ test "writer indexes dense links and attributes by creation order" {
     assert_eq(reader.read_u8(), b'\x03')
     assert_eq(
       reader.read_uint_le(if message_type == msg_link_info { 8 } else { 2 }),
-      9UL,
+      if message_type == msg_link_info {
+        10UL
+      } else {
+        9UL
+      },
     )
   }
 }
@@ -610,7 +614,7 @@ test "writer stores dense links beyond the 16-bit record boundary" {
   let reader = Reader::new(info.data)
   assert_eq(reader.read_u8(), b'\x00')
   assert_eq(reader.read_u8(), b'\x03')
-  assert_eq(reader.read_uint_le(8), (link_count - 1).to_uint64())
+  assert_eq(reader.read_uint_le(8), link_count.to_uint64())
   for _ in 0..<3 {
     assert_true(reader.read_uint_le(8) != 0xFFFFFFFFFFFFFFFFUL)
   }

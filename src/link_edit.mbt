@@ -361,7 +361,7 @@ fn encode_editable_compact_link_info(
   buffer.write_byte(b'\x00')
   buffer.write_byte(if track_order { b'\x01' } else { b'\x00' })
   if track_order {
-    buffer.write_uint64_le(max_creation_order)
+    buffer.write_uint64_le(max_creation_order + 1UL)
   }
   write_uint_width(buffer, undefined, offset_size)
   write_uint_width(buffer, undefined, offset_size)
@@ -472,7 +472,18 @@ fn Hdf5File::write_rebuilt_links(
   let dense = links.length() > writer_dense_threshold
   let symbol_table = header.first(msg_symbol_table) is Some(_)
   let tracking = existing_tracking || dense || symbol_table
+  guard !tracking || max_creation_order < 0xFFFFFFFFFFFFFFFFUL else {
+    raise UnsupportedFeature("group link creation order is exhausted")
+  }
   let new_messages : Array[RebuiltObjectMessage] = []
+  if header.first(0x0A) is None {
+    new_messages.push({
+      msg_type: 0x0A,
+      flags: b'\x00',
+      data: b"\x00\x00",
+      creation_order: 0UL,
+    })
+  }
   if dense {
     let entries : Array[WritableDenseHeapEntry] = []
     for link in links {
@@ -594,6 +605,9 @@ pub fn Hdf5File::add_hard_link(
   let mut creation_order = 0UL
   for link in links {
     if link.creation_order >= creation_order {
+      guard link.creation_order < 0xFFFFFFFFFFFFFFFFUL else {
+        raise UnsupportedFeature("group link creation order is exhausted")
+      }
       creation_order = link.creation_order + 1UL
     }
   }
@@ -627,6 +641,9 @@ pub fn Hdf5File::add_soft_link(
   let mut creation_order = 0UL
   for link in links {
     if link.creation_order >= creation_order {
+      guard link.creation_order < 0xFFFFFFFFFFFFFFFFUL else {
+        raise UnsupportedFeature("group link creation order is exhausted")
+      }
       creation_order = link.creation_order + 1UL
     }
   }
@@ -661,6 +678,9 @@ pub fn Hdf5File::add_external_link(
   let mut creation_order = 0UL
   for link in links {
     if link.creation_order >= creation_order {
+      guard link.creation_order < 0xFFFFFFFFFFFFFFFFUL else {
+        raise UnsupportedFeature("group link creation order is exhausted")
+      }
       creation_order = link.creation_order + 1UL
     }
   }

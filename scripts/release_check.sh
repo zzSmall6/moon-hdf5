@@ -68,6 +68,7 @@ else
     echo "h5py and NumPy are required; set H5PY_PYTHON or SKIP_H5PY=1" >&2
     exit 1
   fi
+  "$python" -c 'import h5py; assert h5py.__version__ == "3.13.0" and h5py.version.hdf5_version == "1.14.6", "release gate requires h5py 3.13.0 / HDF5 1.14.6"'
   "$python" scripts/verify_writer_output.py "$output"
 fi
 
@@ -189,7 +190,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Numeric layout fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/numeric_layouts.h5 ]; then
-  echo "==> Numeric layout fixture verification skipped (fixture unavailable)"
+  echo "Missing required numeric layout fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_numeric_layouts_fixture.py testdata/numeric_layouts.h5
 fi
@@ -197,7 +199,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Scale-offset fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/scaleoffset.h5 ]; then
-  echo "==> Scale-offset fixture verification skipped (fixture unavailable)"
+  echo "Missing required scale-offset fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_scaleoffset_fixture.py testdata/scaleoffset.h5
 fi
@@ -205,7 +208,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> N-bit fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/nbit_filters.h5 ]; then
-  echo "==> N-bit fixture verification skipped (fixture unavailable)"
+  echo "Missing required N-bit fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_nbit_fixture.py testdata/nbit_filters.h5
 fi
@@ -213,7 +217,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Variable-length fill verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/vlen_fills.h5 ]; then
-  echo "==> Variable-length fill verification skipped (fixture unavailable)"
+  echo "Missing required variable-length fill fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_vlen_fill_fixture.py testdata/vlen_fills.h5
 fi
@@ -221,7 +226,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> NetCDF-4 fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/netcdf4_1_7_5.h5 ]; then
-  echo "==> NetCDF-4 fixture verification skipped (fixture unavailable)"
+  echo "Missing required NetCDF-4 fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_netcdf4_fixture.py testdata/netcdf4_1_7_5.h5
 fi
@@ -229,7 +235,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> External raw-data fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/external_storage.h5 ]; then
-  echo "==> External raw-data fixture verification skipped (fixture unavailable)"
+  echo "Missing required external raw-data fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_external_storage_fixture.py testdata/external_storage.h5
 fi
@@ -238,7 +245,8 @@ if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> External-reference fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/external_references.h5 ] ||
   [ ! -f testdata/external_reference_target.h5 ]; then
-  echo "==> External-reference fixture verification skipped (fixture unavailable)"
+  echo "Missing required external-reference fixture" >&2
+  exit 1
 else
   echo "==> External-reference fixture verification"
   "$python" scripts/verify_external_reference_fixture.py \
@@ -248,7 +256,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Shared-message fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/shared_messages.h5 ]; then
-  echo "==> Shared-message fixture verification skipped (fixture unavailable)"
+  echo "Missing required shared-message fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_shared_messages_fixture.py testdata/shared_messages.h5
 fi
@@ -264,7 +273,8 @@ elif [ ! -f testdata/virtual_dataset.h5 ] ||
   [ ! -f testdata/virtual_dataset_source_32.h5 ] ||
   [ ! -f testdata/virtual_printf_source_0.h5 ] ||
   [ ! -f testdata/virtual_printf_source_1.h5 ]; then
-  echo "==> Virtual-dataset fixture verification skipped (fixture unavailable)"
+  echo "Missing required virtual-dataset fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_virtual_dataset_fixture.py
 fi
@@ -275,7 +285,8 @@ elif ! ls testdata/size_22.h5 testdata/size_24.h5 testdata/size_28.h5 \
   testdata/size_42.h5 testdata/size_44.h5 testdata/size_48.h5 \
   testdata/size_82.h5 testdata/size_84.h5 testdata/size_88.h5 \
   >/dev/null 2>&1; then
-  echo "==> Address/length width matrix verification skipped (fixture unavailable)"
+  echo "Missing required address/length width fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_size_matrix_fixtures.py
 fi
@@ -283,7 +294,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Hard-link fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/hard_links.h5 ]; then
-  echo "==> Hard-link fixture verification skipped (fixture unavailable)"
+  echo "Missing required hard-link fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_hard_links_fixture.py testdata/hard_links.h5
 fi
@@ -291,7 +303,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> MATLAB-compatible fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/matlab73_compatible.mat ]; then
-  echo "==> MATLAB-compatible fixture verification skipped (fixture unavailable)"
+  echo "Missing required MATLAB-compatible fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_matlab73_fixture.py \
     testdata/matlab73_compatible.mat
@@ -302,7 +315,8 @@ if [ "${SKIP_H5PY:-0}" = "1" ]; then
 elif [ ! -f testdata/references.h5 ] ||
   [ ! -f testdata/references_v108.h5 ] ||
   [ ! -f testdata/references_layouts_32.h5 ]; then
-  echo "==> Reference fixture verification skipped (fixture unavailable)"
+  echo "Missing required reference fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_reference_fixture.py testdata/references.h5
   "$python" scripts/verify_reference_fixture.py testdata/references_v108.h5
@@ -313,7 +327,8 @@ fi
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Wide numeric fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/wide_numeric.h5 ]; then
-  echo "==> Wide numeric fixture verification skipped (fixture unavailable)"
+  echo "Missing required wide numeric fixture" >&2
+  exit 1
 else
   "$python" scripts/verify_wide_numeric_fixture.py testdata/wide_numeric.h5
 fi
@@ -328,6 +343,11 @@ if [ "${SKIP_H5PY:-0}" != "1" ]; then
   "$python" scripts/verify_shrink_space.py
   "$python" scripts/verify_shrink_array.py
   "$python" scripts/verify_partial_shrink.py
+  "$python" scripts/verify_metadata_continued.py
 fi
 
-echo "Release checks passed."
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "Development checks passed; HDF5 release gate skipped."
+else
+  echo "Release checks passed."
+fi
