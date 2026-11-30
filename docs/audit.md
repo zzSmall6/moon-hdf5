@@ -94,3 +94,15 @@ Overlap checks reject ambiguous live/free or shared raw storage before deletion.
 object references, 4-/8-byte addresses, user blocks and continued HDF5 allocation.
 Headers, indexes, heaps, deleted group descendants and hidden chunks after resize
 remain allocated. This work does not publish a MoonCakes package.
+
+## Post-release: aligned B-tree shrinking
+
+Chunk-aligned pure shrinking now removes out-of-extent v1/v2 B-tree records and
+returns eligible fixed-width payloads using conservative deletion checks. Three
+tests bring the total to 542 per target. Zero extents, regrowth fills, subsequent
+patches and skipped reference/unaligned cases are covered. HDF5 1.14.6 independently
+checks 4-/8-byte addresses, compression, aliases, attributes, zero extents and
+continued writing. Rebuilt v2 trees retain original record widths; v1 trees
+emit a valid empty root when no chunks remain. Partial-chunk and extensible-array
+reclamation, discarded index pages and vlen heaps remain outside this change.
+The package version remains 0.4.3; no MoonCakes publication is made.

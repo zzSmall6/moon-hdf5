@@ -2,6 +2,18 @@
 fn main {
   let args = @env.args()
   try {
+    if args.length() == 6 && args[1] == "resize" {
+      let file = @lib.Hdf5File::parse(@fs.read_file_to_bytes(args[2]))
+      let shape = if args[4] == "small" {
+        [2UL, 4UL]
+      } else if args[4] == "empty" {
+        [0UL, 4UL]
+      } else {
+        [4UL, 4UL]
+      }
+      @fs.write_bytes_to_file(args[5], file.resize_dataset(args[3], shape))
+      return
+    }
     if args.length() == 4 && args[1] == "create-chunks" {
       let writer = @lib.Hdf5Writer::new()
       writer.add_group("/edits")

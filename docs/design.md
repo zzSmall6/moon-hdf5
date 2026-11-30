@@ -254,8 +254,16 @@ headers, indexes or heaps. Reachable reference datatypes in datasets or
 attributes disable reclamation; vlen targets, uncertain traversal, other vlen
 or virtual datasets, and implicit-index storage are also excluded conservatively.
 Other reachable dataset payloads are checked for overlapping raw regions.
-Deleting a link alone or a group does not reclaim payloads. Dataspace shrinking
-still retains hidden chunks until a future index-aware reclamation pass.
+Deleting a link alone or a group does not reclaim payloads.
+
+Pure shrinking of v1/v2 B-tree datasets can use the same conservative eligibility
+checks. When every reduced dimension lands on a chunk boundary, the index is
+rebuilt without fully removed chunks, the dataspace is rewritten, then removed
+payloads are returned to the raw manager. Retained chunks preserve bytes and
+addresses; v2 record widths remain unchanged. Zero extents use valid empty
+trees. Regrowth reads removed regions as fill. Old index pages remain allocated.
+Mixed growth/shrink, partial chunks and extensible arrays retain their existing
+dataspace-only shrink path.
 
 ## Errors and verification
 

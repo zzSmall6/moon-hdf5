@@ -32,11 +32,14 @@ fn encode_resized_dataspace(
 /// new byte image.
 ///
 /// The object header address, links, attributes, datatype, filters and chunk
-/// index are preserved. The dataspace is rewritten through the normal
+/// index kind are preserved. The dataspace is rewritten through the normal
 /// append-only object-header continuation path. Existing chunks keep their
 /// coordinates and values; newly exposed elements are read as the dataset fill
 /// value. Shrinking only changes the visible extent, so hidden chunks remain
-/// allocated until a later storage rewrite or free-space reclamation.
+/// allocated unless conservative aligned B-tree reclamation is available.
+/// With a persistent aggregate raw manager, fixed-width reference-free files
+/// can remove whole chunks outside a smaller chunk-aligned extent from v1/v2
+/// B-tree indexes and return their payloads. Other shrink paths retain storage.
 ///
 /// Only bytes-backed files and chunked datasets with an extensible-array,
 /// version-2 B-tree or legacy version-1 B-tree index are supported. Each new
@@ -84,6 +87,40 @@ pub fn Hdf5File::resize_dataset(
   }
   if dimensions == metadata.dataspace.dimensions {
     return self.bytes
+  }
+  let (prepared, reclaimed) = self.prepare_shrunk_storage(
+    node, header, metadata, dimensions,
+  )
+  if reclaimed is Some(_) {
+    let file = Hdf5File::parse(prepared)
+    let updated = file.object_header_at(node.address)
+    let plan = object_header_rewrite_plan(
+      prepared,
+      address_to_offset(node.address, file.superblock.base_address),
+      file.superblock.offset_size,
+      file.superblock.length_size,
+    )
+    let message : RebuiltObjectMessage = {
+      msg_type: msg_dataspace,
+      flags: b'\x00',
+      data: encode_resized_dataspace(
+        dimensions,
+        metadata.dataspace.maximum_dimensions,
+        file.superblock.length_size,
+      ),
+      creation_order: 0UL,
+    }
+    return finish_chunk_space_patch(
+      file.write_rebuilt_object_messages(
+        node.address,
+        updated,
+        [msg_dataspace],
+        [message],
+        plan.track_order,
+        @buffer.Buffer::Buffer(),
+      ),
+      reclaimed,
+    )
   }
   let header_offset = address_to_offset(
     node.address,
