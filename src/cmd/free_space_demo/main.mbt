@@ -12,6 +12,10 @@ fn main {
         [3UL, 3UL]
       } else if args[4] == "mixed" {
         [3UL, 6UL]
+      } else if args[4] == "sparse-partial" {
+        [999999999UL, 3UL]
+      } else if args[4] == "sparse-large" {
+        [1000000000UL, 4UL]
       } else if args[4] == "paged-small" {
         [131072UL]
       } else if args[4] == "paged-large" {

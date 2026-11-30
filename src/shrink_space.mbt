@@ -75,10 +75,34 @@ fn Hdf5File::prepare_shrunk_storage(
       state,
     )
   }
-  let tail = @buffer.Buffer::Buffer()
+  (
+    self.rebuild_existing_chunk_tree(
+      header,
+      metadata,
+      kept,
+      self.bytes.to_fixedarray(),
+      @buffer.Buffer::Buffer(),
+    ),
+    state,
+  )
+}
+
+///|
+fn Hdf5File::rebuild_existing_chunk_tree(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  kept : Array[RawChunkRecord],
+  output : FixedArray[Byte],
+  tail : @buffer.Buffer,
+) -> Bytes raise Hdf5Error {
+  let filters = match header.first(msg_filter_pipeline) {
+    Some(message) => parse_filters(message, custom_filters=self.custom_filters)
+    None => []
+  }
   let offset = next_aligned_tail_start(
     self.bytes.length(),
-    0,
+    tail.length(),
     "rebuild shrunk chunk index",
   )
   let address = file_offset_to_stored_address(
@@ -94,7 +118,7 @@ fn Hdf5File::prepare_shrunk_storage(
       write_uint_width(buffer, absent, self.superblock.offset_size)
       write_uint_width(buffer, absent, self.superblock.offset_size)
       let size = btree_v1_node_size(
-        dimensions.length(),
+        metadata.dataspace.dimensions.length(),
         self.superblock.offset_size,
         self.btree_v1_k() * 2,
       )
@@ -127,17 +151,25 @@ fn Hdf5File::prepare_shrunk_storage(
         2,
         true,
       ).to_int()
-      let size_width = if filtered {
+      let mut size_width = if filtered {
         original_record_size -
         self.superblock.offset_size -
         4 -
-        8 * dimensions.length()
+        8 * metadata.dataspace.dimensions.length()
       } else {
         0
       }
+      if filtered {
+        for record in kept {
+          size_width = size_width.max(btree_integer_width(record.size))
+        }
+      }
       let encoded = kept.map(record => {
-        let coordinates = Array::make(dimensions.length(), 0UL)
-        for axis in 0..<dimensions.length() {
+        let coordinates = Array::make(
+          metadata.dataspace.dimensions.length(),
+          0UL,
+        )
+        for axis in 0..<metadata.dataspace.dimensions.length() {
           coordinates[axis] = record.offsets[axis] /
             metadata.layout.chunk_dimensions[axis].to_uint64()
         }
@@ -159,7 +191,7 @@ fn Hdf5File::prepare_shrunk_storage(
         self.superblock.length_size,
         self.superblock.offset_size +
         (if filtered { size_width + 4 } else { 0 }) +
-        8 * dimensions.length(),
+        8 * metadata.dataspace.dimensions.length(),
         if filtered {
           11
         } else {
@@ -176,7 +208,6 @@ fn Hdf5File::prepare_shrunk_storage(
     "rebuild shrunk chunk index",
   )
   |> ignore
-  let output = self.bytes.to_fixedarray()
   patch_little_endian_uint(
     output,
     metadata.layout.data_address_offset,
@@ -192,5 +223,5 @@ fn Hdf5File::prepare_shrunk_storage(
       message.checksum_offset,
     )
   }
-  (self.finish_appended_image(output, tail), state)
+  self.finish_appended_image(output, tail)
 }

@@ -17,7 +17,8 @@ without publishing a package. [Readiness](1.0-readiness.md) records the gates.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
   the old/new extent intersection. Heap-backed/reference shrinking fails
-  explicitly. Partial sanitization materializes the old dataset payload.
+  explicitly. Partial sanitization visits only allocated boundary chunks;
+  interior storage and sparse holes remain unchanged.
 - Editor APIs return a new image; errors do not modify the input bytes.
   Sink output can be partially written after callback/I/O failure; source
   callbacks must be repeatable. Unsupported structures and conversion errors
@@ -40,7 +41,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 551 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 554 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -51,6 +52,12 @@ compare persisted sections with `H5Fget_free_sections`, verify exact accounting,
 allocate again with HDF5 and reopen. Resize checks cover v1/v2 B-trees and
 extensible arrays, 4-/8-byte addresses, user blocks, compression, sparse/zero
 extents, partial chunks and manager/no-manager files.
+Sparse 16 GB logical extents are resized with a 1 GB process address-space
+limit, checking untouched stored bytes, discarded-value fills and HDF5 rewrites.
+Filter-probe regressions check boundary-only decoding, v2 size-field widening
+and input/free-space preservation after a mid-operation encoder failure.
+Numeric checks cover little-/big-endian integers/floats, scale-offset and exact
+NaN payload/signed-zero bits through lossless filtered shrink/regrow.
 
 ## Migration and retained boundaries
 

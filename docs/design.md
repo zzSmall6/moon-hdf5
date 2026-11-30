@@ -268,10 +268,15 @@ slot in the header. Allocated metadata blocks, page bitmap bits and realized
 element counts remain intact for reuse after regrowth. Empty slots do not
 release bytes. Original maximum-dimension geometry determines slot order, so
 finite-axis shrinking and non-leading unlimited dimensions remain consistent.
-Partial chunks are sanitized before index pruning: the old raw payload is
-materialized, removed elements are replaced by the effective fill bytes, and
-the existing chunk patch path re-encodes the affected image. This preserves
-datatype bit layouts without converting surviving values through `Double`.
+Partial chunks are sanitized before index pruning, processing one allocated
+boundary chunk at a time. Discarded elements receive the effective fill bytes;
+interior chunks keep their stored bytes and addresses, and missing slots remain
+unallocated. Raw values never pass through `Double`. Filtered replacements reuse
+space and return old payloads/tails transactionally; v2 B-trees widen stored-size
+fields when needed. Temporary value buffers follow chunk/filter sizes rather
+than the dataset extent; the file image and collected index records remain
+resident. Independent checks resize sparse 16 GB logical extents under a 1 GB
+process address-space limit.
 Index pruning also runs without a manager, leaving removed payloads untracked
 rather than exposing stale records on regrowth. Mixed resize keeps the old/new
 extent intersection. Shrinking heap-backed/reference datatypes is rejected
