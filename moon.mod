@@ -13,7 +13,7 @@ name = "Zz04321/moon-hdf5"
 
 source = "src"
 
-version = "0.4.3"
+version = "0.4.4"
 
 readme = "README.mbt.md"
 

@@ -1,8 +1,10 @@
-# Common-file release audit
+# Release audit — 0.4.4
 
 The [compatibility matrix](compatibility.md) defines the HDF5 1.14.6 subset.
-The registry stays at 0.4.3; subsequent GitHub work prepares a 1.0 recommendation
-without publishing a package. [Readiness](1.0-readiness.md) records the gates.
+This release audits the changes since 0.4.3: persistent raw-space reserves,
+chunk relocation/reuse and conservative deletion/shrink reclamation, partial
+resize semantics and dense/shared metadata continued writes.
+[Readiness](1.0-readiness.md) records the separate 1.0 gates.
 
 ## Data and editing safety
 
@@ -64,7 +66,8 @@ NaN payload/signed-zero bits through lossless filtered shrink/regrow.
 Shrinking now discards removed fixed-width values permanently; callers must
 not expect shrink/regrow to recover old chunk contents. Heap/reference shrinking
 now raises `UnsupportedFeature`. New writer files keep subsequent HDF5 messages
-local even when initial output uses sharing. Public API signatures are unchanged.
+local even when initial output uses sharing. Existing API signatures are
+preserved; `set_file_space_reserve` is an additive writer option.
 
 SWMR, MPI/parallel output, non-seekable sinks, paged allocation, whole-file
 compaction and general heap/index garbage collection remain outside this
