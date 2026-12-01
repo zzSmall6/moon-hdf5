@@ -280,8 +280,14 @@ resident. Independent checks resize sparse 16 GB logical extents under a 1 GB
 process address-space limit.
 Index pruning also runs without a manager, leaving removed payloads untracked
 rather than exposing stale records on regrowth. Mixed resize keeps the old/new
-extent intersection. Shrinking heap-backed/reference datatypes is rejected
-until their lifetime and fill semantics are implemented explicitly.
+extent intersection. Standalone vlen strings also support shrinking. Sanitized
+boundary chunks clone populated string descriptors into independent heap
+objects, including custom fills: later HDF5 overwrites must not delete objects
+still used by another slot or the fill message. Collections split at 65,535
+objects and must fit the file length width. Old heaps remain allocated; no
+heap garbage collection or whole-chunk vlen reclamation is claimed. String
+heap payloads are buffered per batch, and partial sanitization supports only
+shuffle/deflate. Nested vlen, sequences and references remain unsupported.
 
 Writer-produced groups include group-info messages and store the next unused
 link creation order. Shared-message output includes checksummed SOHM lists

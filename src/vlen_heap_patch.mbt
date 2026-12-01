@@ -52,6 +52,12 @@ fn encode_patch_heap(
     raise UnsupportedFeature("variable-length heap is too large")
   }
   let collection_size = (used_size + object_header_size + 4095) / 4096 * 4096
+  guard length_size == 8 ||
+    collection_size.to_uint64() < 1UL << (8 * length_size) else {
+    raise UnsupportedFeature(
+      "variable-length heap exceeds the file length width",
+    )
+  }
   let buffer = @buffer.Buffer::Buffer(size_hint=collection_size)
   writer_write_bytes(buffer, b"GCOL")
   buffer.write_byte(b'\x01')

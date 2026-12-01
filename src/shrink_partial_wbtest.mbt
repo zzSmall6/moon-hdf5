@@ -66,14 +66,17 @@ test "mixed shrinking and growing dimensions never resurrect removed values" {
 }
 
 ///|
-test "heap-backed and reference shrink is explicitly rejected" {
+test "heap-backed sequence shrink is explicitly rejected" {
   let writer = Hdf5Writer::new()
   writer.add_extensible_dataset(
     "/names",
     [4UL],
     [None],
     [2U],
-    VariableStringValues(["a", "b", "c", "d"]),
+    StructuredValues(
+      Datatype::write_vlen_sequence(Datatype::write_integer(true, 4)),
+      [Sequence([]), Sequence([]), Sequence([]), Sequence([])],
+    ),
   )
   let file = Hdf5File::parse(writer.encode())
   assert_true(

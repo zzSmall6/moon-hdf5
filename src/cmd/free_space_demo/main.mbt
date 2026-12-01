@@ -2,6 +2,33 @@
 fn main {
   let args = @env.args()
   try {
+    if args.length() == 4 && args[1] == "create-strings" {
+      let writer = @lib.Hdf5Writer::new()
+      if args[2] == "reserve" {
+        writer.set_file_space_reserve(16384)
+      }
+      writer.add_extensible_dataset(
+        "/data",
+        [4UL, 4UL],
+        [None, None],
+        [2U, 2U],
+        VariableStringValues(
+          Array::makei(16, index => {
+            if args[2] == "duplicates" {
+              "缺省"
+            } else if index % 3 == 0 {
+              ""
+            } else {
+              "值-" + index.to_string()
+            }
+          }),
+        ),
+        fill_value=VariableStringValues(["缺省"]),
+        filters=[Shuffle, Deflate(4)],
+      )
+      @fs.write_bytes_to_file(args[3], writer.encode())
+      return
+    }
     if args.length() == 6 && args[1] == "resize" {
       let file = @lib.Hdf5File::parse(@fs.read_file_to_bytes(args[2]))
       let shape = if args[4] == "small" {

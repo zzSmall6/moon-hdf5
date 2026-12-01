@@ -343,6 +343,7 @@ if [ "${SKIP_H5PY:-0}" != "1" ]; then
   "$python" scripts/verify_shrink_space.py
   "$python" scripts/verify_shrink_array.py
   "$python" scripts/verify_partial_shrink.py
+  "$python" scripts/verify_string_shrink.py
   "$python" scripts/verify_metadata_continued.py
 fi
 

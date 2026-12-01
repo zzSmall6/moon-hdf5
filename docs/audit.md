@@ -18,7 +18,7 @@ resize semantics and dense/shared metadata continued writes.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
-  the old/new extent intersection. Heap-backed/reference shrinking fails
+  the old/new extent intersection. Nested vlen/sequence/reference shrinking fails
   explicitly. Partial sanitization visits only allocated boundary chunks;
   interior storage and sparse holes remain unchanged.
 - Editor APIs return a new image; errors do not modify the input bytes.
@@ -43,7 +43,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 560 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 567 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -77,11 +77,29 @@ the dataspace and element size against the datatype, before resize modulo or
 value allocation. Three more regressions cover all layout versions, truncation,
 overflow and checksummed corruption through bytes/source reads and edits.
 
+## Post-release variable-length string shrinking
+
+Standalone strings now support partial/aligned/zero and mixed shrinking with
+default or custom fills. Populated sanitized boundary slots own distinct heap
+objects, preserving fills and other values during subsequent HDF5 overwrites.
+Old heaps remain allocated; collections split at the 16-bit object-index limit
+and reject length-width overflow. Nested vlen, sequences and references still
+fail explicitly. Partial string filters are limited to shuffle/deflate.
+
+Seven regressions cover resize intersections, sparse fills, independent slots,
+collection splitting, malformed descriptors and failure atomicity.
+`verify_string_shrink.py` checks HDF5-generated v1/v2 B-tree and extensible-array
+files with 4-/8-byte addresses, user blocks, compression and persistent managers,
+plus writer-produced files. Unicode, empty strings, custom fills, individual
+overwrites, repeated reopen and further HDF5 resizing are checked independently.
+Version stays 0.4.4; this work does not publish another package.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
-not expect shrink/regrow to recover old chunk contents. Heap/reference shrinking
-now raises `UnsupportedFeature`. New writer files keep subsequent HDF5 messages
+not expect shrink/regrow to recover old chunk contents. Standalone vlen-string
+shrinking is supported; nested vlen/sequence/reference shrinking raises
+`UnsupportedFeature`. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve` is an additive writer option.
 
