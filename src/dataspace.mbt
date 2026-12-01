@@ -56,6 +56,16 @@ fn parse_dataspace_data(
     _ => raise InvalidField("unsupported dataspace message version")
   }
   let (kind, flags, dimensionality) = kind
+  guard dimensionality <= 32 &&
+    (if kind == Simple { dimensionality > 0 } else { dimensionality == 0 }) else {
+    raise InvalidField("invalid dataspace rank")
+  }
+  guard (flags & 0xFC) == 0 && (version == 1 || (flags & 0x02) == 0) else {
+    raise InvalidField("invalid dataspace flags")
+  }
+  guard (flags & 0x02) == 0 else {
+    raise UnsupportedFeature("dataspace permutation indexes are not supported")
+  }
   if kind == Null {
     return { kind: Null, dimensions: [], maximum_dimensions: [], }
   }
@@ -71,6 +81,12 @@ fn parse_dataspace_data(
   } else {
     for dimension in dimensions {
       maximum_dimensions.push(dimension)
+    }
+  }
+  for axis in 0..<dimensionality {
+    guard dimensions[axis] != 0xFFFFFFFFFFFFFFFFUL &&
+      dimensions[axis] <= maximum_dimensions[axis] else {
+      raise InvalidField("dataspace extent exceeds its maximum")
     }
   }
   { kind, dimensions, maximum_dimensions, }

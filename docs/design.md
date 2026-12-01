@@ -199,8 +199,9 @@ equal the effective fill. Variable-length and reference patches append heap
 payloads before rewriting fixed-width descriptors. Old payloads remain
 unreferenced.
 
-`resize_dataset` rewrites only the simple dataspace and keeps chunk metadata.
-Shrinking hides chunks; regrowing restores them. `append_dataset` grows
+`resize_dataset` rewrites the simple dataspace, sanitizes partial boundary
+chunks and prunes fully removed records. Regrowing returns fill values in
+discarded regions. `append_dataset` grows
 unlimited axes and patches each affected chunk at the old trailing corner.
 Variable-length and reference heap prefixes are copied verbatim from the prior
 EOF to preserve alignment.
@@ -296,6 +297,9 @@ reserves remain mutually exclusive.
 Unsupported structures raise `UnsupportedFeature`; malformed metadata normally
 raises `InvalidField` or `UnexpectedEof`; invalid caller input raises
 `InvalidArgument`. Detection is not exhaustive.
+Dataspace parsing checks ranks, scalar/null consistency, reserved flags and
+extent/maximum ordering before value allocation. Legacy permutation flags are
+unsupported. Resize encoding rejects dimensions that exceed their integer width.
 
 Tests run against committed h5py/hdf5storage fixtures on wasm and native. The
 release gate adds documentation/package checks, writer/editor demos and

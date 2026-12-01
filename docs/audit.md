@@ -43,7 +43,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 554 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 557 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -60,6 +60,16 @@ Filter-probe regressions check boundary-only decoding, v2 size-field widening
 and input/free-space preservation after a mid-operation encoder failure.
 Numeric checks cover little-/big-endian integers/floats, scale-offset and exact
 NaN payload/signed-zero bits through lossless filtered shrink/regrow.
+
+## Post-release dataspace validation
+
+GitHub adds checks for the HDF5 rank limit, scalar/null rank consistency,
+reserved flags and maximum extents smaller than current dimensions. Legacy
+permutation flags are explicitly unsupported. Resize encoding checks ranks
+and integer widths before serialization, preventing silent extent truncation.
+Three bounded regressions cover truncated messages, 2-/4-/8-byte lengths,
+checksummed mutations, bytes/source reads, selections and failed edits.
+The package version remains 0.4.4; no additional publication accompanies this work.
 
 ## Migration and retained boundaries
 

@@ -8,8 +8,24 @@ fn encode_resized_dataspace(
     raise UnsupportedAddressSize(length_size)
   }
   guard dimensions.length() > 0 &&
+    dimensions.length() <= 32 &&
     dimensions.length() == maximum_dimensions.length() else {
     raise InvalidArgument("resized dataspace rank is invalid")
+  }
+  let limit = if length_size == 8 {
+    0xFFFFFFFFFFFFFFFFUL
+  } else {
+    (1UL << (8 * length_size)) - 1UL
+  }
+  for axis in 0..<dimensions.length() {
+    guard dimensions[axis] < limit &&
+      dimensions[axis] <= maximum_dimensions[axis] &&
+      (
+        maximum_dimensions[axis] <= limit ||
+        maximum_dimensions[axis] == 0xFFFFFFFFFFFFFFFFUL
+      ) else {
+      raise InvalidArgument("resized dataspace extent is out of range")
+    }
   }
   let buffer = @buffer.Buffer::Buffer(
     size_hint=4 + dimensions.length() * length_size * 2,
