@@ -43,6 +43,7 @@ output.
 - [HDF5 free-space metadata](https://github.com/HDFGroup/hdf5/blob/hdf5_1.14.6/src/H5FScache.c): FSHD/FSSE layout; `H5Ofsinfo.c`, `H5FSsection.c`, `H5MFsection.c` and private headers were consulted for strategy versions, section widths, memory types and client classes.
 - [HDF5 shared-message indexes](https://github.com/HDFGroup/hdf5/blob/hdf5_1.14.6/src/H5SMcache.c): SOHM list records, checksums and capacities; `H5SMmessage.c`, `H5SMpkg.h` and `H5SM.c` were consulted for seeded hashes, reference counts and sharing thresholds. `H5Gobj.c` was consulted for group-info and next link creation order.
 - [HDF5 dataspaces](https://github.com/HDFGroup/hdf5/blob/hdf5_1.14.6/src/H5Osdspace.c): rank, scalar/null and maximum-extent decoding checks; legacy permutation fields were never implemented by HDF5.
+- [HDF5 layouts](https://github.com/HDFGroup/hdf5/blob/hdf5_1.14.6/src/H5Olayout.c): v1–v4 dimensionality and positive chunk dimensions.
 
 MoonBit code is original, with AI assistance; reference source code was not copied.
 Fixtures are generated h5py data; see [provenance and regeneration](../testdata/README.md).

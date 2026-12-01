@@ -300,6 +300,9 @@ raises `InvalidField` or `UnexpectedEof`; invalid caller input raises
 Dataspace parsing checks ranks, scalar/null consistency, reserved flags and
 extent/maximum ordering before value allocation. Legacy permutation flags are
 unsupported. Resize encoding rejects dimensions that exceed their integer width.
+Chunk-layout parsing checks positive dimensions, rank and byte-size bounds for
+v1–v4. Dataset metadata also checks chunk/dataspace rank and datatype element
+size consistency before selection reads or editing arithmetic.
 
 Tests run against committed h5py/hdf5storage fixtures on wasm and native. The
 release gate adds documentation/package checks, writer/editor demos and

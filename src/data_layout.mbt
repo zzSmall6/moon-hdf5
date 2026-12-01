@@ -96,7 +96,10 @@ fn parse_data_layout(
   let reader = Reader::new(message.data)
   let version = reader.read_u8().to_int()
   let layout_class = if version == 1 || version == 2 {
-    let _dimensionality = reader.read_u8().to_int()
+    let dimensionality = reader.read_u8().to_int()
+    guard dimensionality >= 1 && dimensionality <= 33 else {
+      raise InvalidField("invalid legacy layout dimensionality")
+    }
     let layout_class = reader.read_u8().to_int()
     reader.skip(5)
     layout_class
@@ -132,6 +135,9 @@ fn parse_data_layout(
         data_address_width = offset_size
         data_address = reader.read_uint_le(offset_size)
         let dimensionality = message.data.unsafe_get(1).to_int()
+        guard layout_class != 2 || dimensionality >= 2 else {
+          raise InvalidField("invalid chunk dimensionality")
+        }
         for _ in 1..<dimensionality {
           chunk_dimensions.push(reader.read_u32_le())
         }
@@ -168,7 +174,7 @@ fn parse_data_layout(
             raise InvalidField("invalid v4 chunk flags")
           }
           let dimensionality = reader.read_u8().to_int()
-          guard dimensionality >= 2 else {
+          guard dimensionality >= 2 && dimensionality <= 33 else {
             raise InvalidField("invalid chunk dimensionality")
           }
           let width = reader.read_u8().to_int()
@@ -258,6 +264,9 @@ fn parse_data_layout(
           data_address = reader.read_uint_le(offset_size)
         } else {
           let dimensionality = reader.read_u8().to_int()
+          guard dimensionality >= 2 && dimensionality <= 33 else {
+            raise InvalidField("invalid chunk dimensionality")
+          }
           data_address_offset = if message.data_offset >= 0 {
             message.data_offset + reader.position()
           } else {
@@ -288,6 +297,9 @@ fn parse_data_layout(
       }
       _ => raise InvalidField("invalid data layout class")
     }
+  }
+  if layout_class == 2 {
+    chunk_byte_size(chunk_dimensions, element_size) |> ignore
   }
   {
     version,

@@ -1072,6 +1072,15 @@ fn read_dataset_metadata(
     offset_size,
     length_size,
   )
+  if layout.layout_class == 2 {
+    guard dataspace.kind == Simple &&
+      layout.chunk_dimensions.length() == dataspace.dimensions.length() else {
+      raise InvalidField("chunk rank does not match the dataspace rank")
+    }
+    guard layout.element_size == datatype.size else {
+      raise InvalidField("chunk element size does not match datatype")
+    }
+  }
   { dataspace, datatype, layout, }
 }
 
