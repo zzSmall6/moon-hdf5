@@ -52,8 +52,8 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   reference-bearing files and vlen data retain storage.
   Shrinking clears removed values, prunes chunk indexes and can return removed
   payloads, processing partial boundary chunks individually;
-  standalone variable-length strings also support shrinking. Nested vlen,
-  sequence and reference datatype shrinking is explicitly rejected.
+  standalone variable-length strings and fixed-base sequences also support
+  shrinking. Nested vlen and reference datatype shrinking is explicitly rejected.
   `set_file_space_reserve(bytes)` creates a new persistent raw manager with a
   zero-filled reserve; shared-message output must be disabled.
 
@@ -84,7 +84,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-567 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+575 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

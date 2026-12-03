@@ -18,7 +18,7 @@ resize semantics and dense/shared metadata continued writes.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
-  the old/new extent intersection. Nested vlen/sequence/reference shrinking fails
+  the old/new extent intersection. Nested vlen/reference shrinking fails
   explicitly. Partial sanitization visits only allocated boundary chunks;
   interior storage and sparse holes remain unchanged.
 - Editor APIs return a new image; errors do not modify the input bytes.
@@ -43,7 +43,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 567 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 575 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -83,8 +83,8 @@ Standalone strings now support partial/aligned/zero and mixed shrinking with
 default or custom fills. Populated sanitized boundary slots own distinct heap
 objects, preserving fills and other values during subsequent HDF5 overwrites.
 Old heaps remain allocated; collections split at the 16-bit object-index limit
-and reject length-width overflow. Nested vlen, sequences and references still
-fail explicitly. Partial string filters are limited to shuffle/deflate.
+and reject length-width overflow. Partial string filters are limited to
+shuffle/deflate; nested vlen and references still fail explicitly.
 
 Seven regressions cover resize intersections, sparse fills, independent slots,
 collection splitting, malformed descriptors and failure atomicity.
@@ -94,11 +94,33 @@ plus writer-produced files. Unicode, empty strings, custom fills, individual
 overwrites, repeated reopen and further HDF5 resizing are checked independently.
 Version stays 0.4.4; this work does not publish another package.
 
+## Post-release fixed-base sequence shrinking
+
+Standalone sequences with fixed-width, non-reference bases now support
+partial/aligned/zero and mixed shrinking. Every allocated retained chunk gets
+independent heap objects, preventing HDF5 overwrite from deleting objects shared
+with other slots, fills or datasets. Old heaps remain allocated. Element-count
+multiplication and heap payload lengths are checked before copying. Empty
+sequences, custom fills, fixed compound/array bases, byte order, skipped filter
+masks and 65,535-object heap splitting have regressions; nested heaps/references
+remain explicitly unsupported.
+
+Eight tests extend the suite to 575 per target. `verify_sequence_shrink.py`
+checks HDF5-generated old/new indexes, 4-/8-byte addresses, user blocks, managers
+and compression, plus writer-produced shared sequences/custom fills. It checks
+individual overwrites, repeated reopen, further HDF5 resizing and other datasets.
+Numeric payload checks preserve NaN payloads and signed zero. Big-endian cases
+compare source readbacks: h5py 3.13.0's vlen assignment is not a byte-order
+conversion oracle. Sequence fills are verified through actual dataset reads and
+regrowth; the h5py `fillvalue` accessor returned invalid values/double-free on
+an original writer image and is not used by this verifier. The registry remains
+at 0.4.4; no publication accompanies this work.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
 not expect shrink/regrow to recover old chunk contents. Standalone vlen-string
-shrinking is supported; nested vlen/sequence/reference shrinking raises
+and fixed-base sequence shrinking is supported; nested vlen/reference shrinking raises
 `UnsupportedFeature`. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve` is an additive writer option.

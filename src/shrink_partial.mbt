@@ -19,25 +19,25 @@ fn Hdf5File::sanitize_partial_shrink(
   if !shrinking {
     return self.bytes
   }
-  let string_shrink = metadata.datatype.class == 9 &&
-    metadata.datatype.vlen_is_string
-  guard (!datatype_contains_vlen(metadata.datatype) || string_shrink) &&
+  let heap_shrink = shrink_supported_vlen(metadata.datatype)
+  let sequence_shrink = heap_shrink && !metadata.datatype.vlen_is_string
+  guard (!datatype_contains_vlen(metadata.datatype) || heap_shrink) &&
     !datatype_contains_reference(metadata.datatype) else {
     raise UnsupportedFeature(
       "shrinking heap-backed or reference datatypes is not supported",
     )
   }
-  if !partial {
+  if !partial && !sequence_shrink {
     return self.bytes
   }
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
   }
-  if string_shrink {
+  if heap_shrink {
     guard metadata.datatype.size == 8 + self.superblock.offset_size else {
       raise UnsupportedFeature(
-        "variable-length string descriptor width is not supported",
+        "variable-length descriptor width is not supported",
       )
     }
     guard filters.all(filter => filter.id == 1 || filter.id == 2) else {
@@ -90,7 +90,7 @@ fn Hdf5File::sanitize_partial_shrink(
         boundary = true
       }
     }
-    if outside || !boundary {
+    if outside || (!boundary && !sequence_shrink) {
       continue
     }
     let chunk = read_filtered_chunk(
@@ -106,7 +106,7 @@ fn Hdf5File::sanitize_partial_shrink(
     guard chunk.length() == chunk_size else {
       raise InvalidField("decoded chunk size does not match the chunk shape")
     }
-    let mut chunk_changed = false
+    let mut chunk_changed = sequence_shrink
     for element in 0..<(chunk_size / metadata.datatype.size) {
       let mut remaining = element.to_uint64()
       let mut discarded = false
@@ -127,7 +127,7 @@ fn Hdf5File::sanitize_partial_shrink(
         }
       }
       if discarded {
-        if string_shrink {
+        if heap_shrink {
           chunk_changed = true
         }
         let start = element * metadata.datatype.size
@@ -142,8 +142,8 @@ fn Hdf5File::sanitize_partial_shrink(
     if !chunk_changed {
       continue
     }
-    if string_shrink {
-      self.clone_shrunk_string_chunk(chunk, metadata.datatype, tail)
+    if heap_shrink {
+      self.clone_shrunk_vlen_chunk(chunk, metadata.datatype, tail)
     }
     let encoded = if filters.is_empty() {
       chunk.unsafe_reinterpret_as_bytes()

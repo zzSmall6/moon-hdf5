@@ -287,7 +287,14 @@ still used by another slot or the fill message. Collections split at 65,535
 objects and must fit the file length width. Old heaps remain allocated; no
 heap garbage collection or whole-chunk vlen reclamation is claimed. String
 heap payloads are buffered per batch, and partial sanitization supports only
-shuffle/deflate. Nested vlen, sequences and references remain unsupported.
+shuffle/deflate. Sequences with fixed-width, non-reference base types also
+support shrinking. Their descriptors store element counts, so cloning checks
+the base byte size before multiplying or copying heap payloads. Sequence
+shrinking clones every allocated retained chunk, including aligned shrink,
+to isolate values shared with fills, other slots or other datasets. This uses
+per-chunk/batch buffers and retains the original heaps. Fixed compound/array
+bases and numeric byte orders keep raw payload bits. Sequences containing
+nested heaps or references, and outer nested-vlen datatypes remain unsupported.
 
 Writer-produced groups include group-info messages and store the next unused
 link creation order. Shared-message output includes checksummed SOHM lists

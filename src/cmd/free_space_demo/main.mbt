@@ -2,6 +2,44 @@
 fn main {
   let args = @env.args()
   try {
+    if args.length() == 4 && args[1] == "create-sequences" {
+      let writer = @lib.Hdf5Writer::new()
+      if args[2] == "reserve" {
+        writer.set_file_space_reserve(16384)
+      }
+      let datatype = @lib.Datatype::write_vlen_sequence(
+        @lib.Datatype::write_integer(true, 4),
+      )
+      let values : Array[@lib.DatasetValue] = Array::makei(16, index => {
+        if args[2] == "duplicates" {
+          Sequence([SignedInteger(99L), SignedInteger(100L)])
+        } else if index % 3 == 0 {
+          Sequence([])
+        } else {
+          Sequence([SignedInteger(index.to_int64()), SignedInteger(-1L)])
+        }
+      })
+      writer.add_dataset(
+        "/keep",
+        [1UL],
+        StructuredValues(datatype, [
+          Sequence([SignedInteger(99L), SignedInteger(100L)]),
+        ]),
+      )
+      writer.add_extensible_dataset(
+        "/data",
+        [4UL, 4UL],
+        [None, None],
+        [2U, 2U],
+        StructuredValues(datatype, values),
+        fill_value=StructuredValues(datatype, [
+          Sequence([SignedInteger(99L), SignedInteger(100L)]),
+        ]),
+        filters=[Shuffle, Deflate(4)],
+      )
+      @fs.write_bytes_to_file(args[3], writer.encode())
+      return
+    }
     if args.length() == 4 && args[1] == "create-strings" {
       let writer = @lib.Hdf5Writer::new()
       if args[2] == "reserve" {
