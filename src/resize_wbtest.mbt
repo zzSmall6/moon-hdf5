@@ -337,6 +337,32 @@ test "existing files append v1 and v2 b-tree datasets" {
 }
 
 ///|
+test "existing files append fixed-array chunks within their maximum extent" {
+  let file = Hdf5File::parse(@fs.read_file_to_bytes("testdata/fixed_array.h5"))
+  let before = file.read_dataset("/resizable")
+  assert_true(before.layout.chunk_index is FixedArray(_))
+  assert_eq(before.dataspace.dimensions, [3UL, 4UL])
+  assert_eq(before.dataspace.maximum_dimensions, [6UL, 8UL])
+  let appended = Hdf5File::parse(
+    file.append_dataset(
+      "/resizable",
+      [2UL, 2UL],
+      Int32Values([100, 101, 102, 103]),
+    ) catch {
+      error => fail("append fixed array: " + error.message())
+    },
+  )
+  let dataset = appended.read_dataset("/resizable")
+  assert_true(dataset.layout.chunk_index is FixedArray(_))
+  assert_eq(dataset.dataspace.dimensions, [5UL, 6UL])
+  assert_eq(dataset.dataspace.maximum_dimensions, [6UL, 8UL])
+  assert_eq(resize_test_integers(dataset), [
+    0L, 1L, 2L, 3L, -9L, -9L, 4L, 5L, 6L, 7L, -9L, -9L, 8L, 9L, 10L, 11L, -9L, -9L,
+    -9L, -9L, -9L, -9L, 100L, 101L, -9L, -9L, -9L, -9L, 102L, 103L,
+  ])
+}
+
+///|
 test "existing files append variable-length values beyond the index entries" {
   let writer = Hdf5Writer::new()
   let initial = ["moon"]

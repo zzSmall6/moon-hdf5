@@ -93,6 +93,16 @@ fn main {
       @fs.write_bytes_to_file(args[5], file.resize_dataset(args[3], shape))
       return
     }
+    if args.length() == 4 && args[1] == "append-fixed" {
+      let file = @lib.Hdf5File::parse(@fs.read_file_to_bytes(args[2]))
+      let appended = file.append_dataset(
+        "/resizable",
+        [2UL, 2UL],
+        Int32Values([100, 101, 102, 103]),
+      )
+      @fs.write_bytes_to_file(args[3], appended)
+      return
+    }
     if args.length() == 4 && args[1] == "create-chunks" {
       let writer = @lib.Hdf5Writer::new()
       writer.add_group("/edits")

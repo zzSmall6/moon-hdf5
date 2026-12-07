@@ -203,8 +203,8 @@ unreferenced.
 chunks and prunes fully removed records from v1/v2 B-tree, fixed-array and
 extensible-array indexes. Fixed-array datasets stay within their declared
 maximum extent. Regrowing returns fill values in discarded regions.
-`append_dataset` grows
-unlimited axes and patches each affected chunk at the old trailing corner.
+`append_dataset` grows axes whose maximum permits it, including finite
+fixed-array axes, and patches each affected chunk at the old trailing corner.
 Variable-length and reference heap prefixes are copied verbatim from the prior
 EOF to preserve alignment.
 

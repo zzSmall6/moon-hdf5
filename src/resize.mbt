@@ -213,7 +213,8 @@ fn Hdf5File::resize_dataset_impl(
 /// block is placed at the old shape's trailing corner; elements not covered by
 /// the block use the dataset fill value.
 ///
-/// Existing chunks are preserved and only the new chunk grid is written. The
+/// Existing chunks are preserved and only the new chunk grid is written.
+/// Fixed-array axes may grow only up to the declared maximum extent. The
 /// appended values may use any datatype supported by value patching, including
 /// variable-length, reference and nested structured values. External, virtual,
 /// compact, contiguous, scalar and null datasets are rejected.
@@ -243,8 +244,8 @@ pub fn Hdf5File::append_dataset(
     raise UnsupportedFeature("dataset append requires chunked storage")
   }
   let resizable = match metadata.layout.chunk_index {
-    ExtensibleArray(_) | BTreeV2(_) | BTreeV1 => true
-    Single(_, _) | Implicit | FixedArray(_) => false
+    ExtensibleArray(_) | BTreeV2(_) | BTreeV1 | FixedArray(_) => true
+    Single(_, _) | Implicit => false
   }
   guard resizable else {
     raise UnsupportedFeature("dataset chunk index does not support resizing")
