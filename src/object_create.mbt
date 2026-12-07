@@ -559,6 +559,69 @@ pub fn Hdf5File::add_dataset(
 }
 
 ///|
+/// Adds a contiguous dataset with an HDF5 null dataspace below `parent_path`
+/// and returns the updated file.
+///
+/// The dataset retains its datatype but has no shape or payload. HDF5 reports
+/// it as an empty dataset, and neither the builder nor the file editor can
+/// resize or patch it.
+pub fn Hdf5File::add_null_dataset(
+  self : Hdf5File,
+  parent_path : String,
+  name : String,
+  datatype : Datatype,
+) -> Bytes raise Hdf5Error {
+  validate_editable_link_name(name)
+  let (parent_address, header, links) = self.editable_group(parent_path)
+  guard editable_link_index(links, name) is None else {
+    raise InvalidArgument("link name already exists: " + name)
+  }
+  let offset_size = self.superblock.offset_size
+  validate_writer_datatype(
+    datatype,
+    0,
+    reference_address_size=Some(offset_size),
+  )
+  let encoded = encode_write_values(
+    StructuredValues(datatype, []),
+    reference_address_size=offset_size,
+    vlen_address_size=offset_size,
+  )
+  let tail = @buffer.Buffer::Buffer()
+  let object_address = self.append_created_object(
+    tail,
+    encode_created_object_header([
+      {
+        msg_type: msg_dataspace,
+        flags: b'\x00',
+        data: encode_null_dataspace(),
+        creation_order: 0UL,
+      },
+      {
+        msg_type: msg_datatype,
+        flags: b'\x00',
+        data: encoded.datatype,
+        creation_order: 0UL,
+      },
+      {
+        msg_type: msg_data_layout,
+        flags: b'\x00',
+        data: encode_created_contiguous_layout(
+          heap_undefined_address(offset_size),
+          0,
+          offset_size,
+          self.superblock.length_size,
+        ),
+        creation_order: 0UL,
+      },
+    ]),
+  )
+  self.append_created_link(
+    parent_address, header, links, object_address, name, tail,
+  )
+}
+
+///|
 /// Adds a compact dataset below `parent_path` and returns the updated file.
 ///
 /// Values are embedded in the new object's data-layout message. Variable-length

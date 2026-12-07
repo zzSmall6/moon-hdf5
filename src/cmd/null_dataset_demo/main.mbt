@@ -45,10 +45,13 @@ fn main {
     )
     writer.add_dataset("/empty_simple", [0UL, 3UL], @lib.Int32Values([]))
     writer.add_dataset("/scalar", [], @lib.Int32Values([42]))
-    let edited = @lib.Hdf5File::parse(writer.encode()).add_null_attribute(
+    let with_attribute = @lib.Hdf5File::parse(writer.encode()).add_null_attribute(
       "/empty_i32",
       "edited_meta",
       @lib.Datatype::write_fixed_string(4),
+    )
+    let edited = @lib.Hdf5File::parse(with_attribute).add_null_dataset(
+      "/", "edited_empty", compound,
     )
     @fs.write_bytes_to_file(args[1], edited)
     0

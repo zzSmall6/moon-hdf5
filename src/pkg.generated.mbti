@@ -335,6 +335,7 @@ pub fn Hdf5File::add_external_link(Self, String, String, String, String) -> Byte
 pub fn Hdf5File::add_group(Self, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_hard_link(Self, String, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_null_attribute(Self, String, String, Datatype) -> Bytes raise Hdf5Error
+pub fn Hdf5File::add_null_dataset(Self, String, String, Datatype) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_soft_link(Self, String, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_virtual_dataset(Self, String, String, Array[UInt64], Datatype, Array[Hdf5VirtualMapping], fill_value? : DatasetValue, maximum_dimensions? : Array[UInt64?]) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_virtual_dataset_typed(Self, String, String, Array[UInt64], Datatype, Array[Hdf5VirtualMapping], fill_value? : Hdf5WriteValues, maximum_dimensions? : Array[UInt64?], options? : Hdf5ConversionOptions) -> Bytes raise Hdf5Error

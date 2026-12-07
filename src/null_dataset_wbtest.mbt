@@ -221,3 +221,61 @@ test "null attributes support file editing and reject invalid updates" {
   assert_eq(deleted.attributes("/values").length(), 0)
   assert_eq(integer_values(deleted.read_dataset("/values")), [5L])
 }
+
+///|
+test "file editor creates null datasets with preserved datatypes" {
+  let integer = Datatype::write_integer(true, 4)
+  let compound = Datatype::write_compound([
+    ("id", integer),
+    ("label", Datatype::write_fixed_string(8)),
+  ])
+  let writer = Hdf5Writer::new()
+  writer.add_group("/target")
+  let base = Hdf5File::parse(writer.encode())
+  let with_i32 = Hdf5File::parse(
+    base.add_null_dataset("/target", "empty_i32", integer),
+  )
+  let with_vlen = Hdf5File::parse(
+    with_i32.add_null_dataset(
+      "/target",
+      "empty_vlen",
+      Datatype::write_vlen_string(),
+    ),
+  )
+  let file = Hdf5File::parse(
+    with_vlen.add_null_dataset("/target", "empty_compound", compound),
+  )
+  for
+    (name, datatype_class, datatype_size) in [
+      ("empty_i32", 0, 4),
+      ("empty_vlen", 9, 16),
+      ("empty_compound", 6, 12),
+    ] {
+    let path = "/target/" + name
+    let dataset = file.read_dataset(path)
+    assert_true(dataset.dataspace.kind == Null)
+    assert_eq(dataset.dataspace.dimensions, [])
+    let metadata = file.read_dataset_metadata(path)
+    assert_eq(metadata.datatype.class, datatype_class)
+    assert_eq(metadata.datatype.size, datatype_size)
+    assert_eq(metadata.layout.layout_class, 1)
+  }
+  assert_true(
+    try {
+      file.patch_dataset_values("/target/empty_i32", Int32Values([])) |> ignore
+      false
+    } catch {
+      UnsupportedFeature(_) => true
+      _ => false
+    },
+  )
+  assert_true(
+    try {
+      file.add_null_dataset("/target", "empty_i32", integer) |> ignore
+      false
+    } catch {
+      InvalidArgument(_) => true
+      _ => false
+    },
+  )
+}

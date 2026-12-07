@@ -154,7 +154,8 @@ layout remains immutable. `add_null_attribute` and the file editor's
 `add_null_attribute` apply the same representation to attributes, keeping null
 distinct from scalar and zero-sized simple dataspaces. Null attributes retain
 their datatype and can be renamed or deleted, but their values cannot be
-patched.
+patched. The file editor's `add_null_dataset` likewise appends an immutable
+null dataset with no raw-data address.
 
 New objects include groups, contiguous, compact, chunked, external and virtual
 datasets, committed datatypes, attributes and links. Compact payloads are

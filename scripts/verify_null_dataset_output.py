@@ -28,7 +28,12 @@ def verify() -> None:
             check=True,
         )
         with h5py.File(path, "r+") as handle:
-            for name in ("empty_i32", "empty_vlen", "empty_compound"):
+            for name in (
+                "empty_i32",
+                "empty_vlen",
+                "empty_compound",
+                "edited_empty",
+            ):
                 dataset = handle[name]
                 assert dataset.shape is None
                 assert dataset.maxshape is None
@@ -37,6 +42,7 @@ def verify() -> None:
             assert handle["empty_i32"].dtype == np.dtype("<i4")
             assert h5py.check_dtype(vlen=handle["empty_vlen"].dtype) is str
             assert handle["empty_compound"].dtype.names == ("id", "label")
+            assert handle["edited_empty"].dtype.names == ("id", "label")
             attributes = handle["empty_i32"].attrs
             for name in ("null_i32", "null_vlen", "null_compound", "edited_meta"):
                 assert isinstance(attributes[name], h5py.Empty)
