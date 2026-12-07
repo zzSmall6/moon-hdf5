@@ -288,11 +288,13 @@ and heap bytes are not reclaimed.
 
 Dataset deletion prepares a conservative release plan before modifying links,
 then commits the manager update only after every hard alias is removed. It
-returns fixed-width internal contiguous/explicit-index chunk payloads, not
+returns fixed-width internal contiguous/explicit-index chunk payloads and the
+entire early-allocated dense array of an unfiltered implicit chunk index, not
 headers, indexes or heaps. Reachable reference datatypes in datasets or
 attributes disable reclamation; vlen targets, uncertain traversal, other vlen
-or virtual datasets, and implicit-index storage are also excluded conservatively.
-Other reachable dataset payloads are checked for overlapping raw regions.
+or virtual datasets, and filtered implicit indexes are also excluded
+conservatively. Other reachable dataset payloads, including the maximum-grid
+arrays of live implicit indexes, are checked for overlapping raw regions.
 Deleting a link alone or a group does not reclaim payloads.
 
 Shrinking v1/v2 B-tree datasets uses the same conservative eligibility checks

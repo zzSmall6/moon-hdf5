@@ -76,6 +76,43 @@ test "references and variable-length values protect deleted raw storage" {
 }
 
 ///|
+test "deleting an implicit chunk index returns its maximum-grid storage" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/implicit_space.h5"),
+  )
+  let info = match file.file_space_info() {
+    Some(info) => info
+    None => fail("expected persisted file-space information")
+  }
+  assert_true(info.persistent)
+  let metadata = file.read_dataset_metadata("/implicit/deleted")
+  assert_true(metadata.layout.chunk_index is Implicit)
+  let address = metadata.layout.data_address
+  let storage_size = 216UL
+  let free = allocation_free_total(file)
+  let edited = Hdf5File::parse(file.delete_object("/implicit/deleted"))
+  assert_eq(allocation_free_total(edited), free + storage_size)
+  assert_true(!edited.exists("/implicit/deleted"))
+  assert_true(
+    edited
+    .free_space_managers()
+    .any(manager => {
+      manager.sections.any(section => {
+        section.address <= address &&
+        address + storage_size <= section.address + section.size
+      })
+    }),
+  )
+  assert_eq(integer_values(edited.read_dataset("/implicit/live")), [
+    0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L, 17L,
+    18L, 19L, 20L, 21L, 22L, 23L,
+  ])
+  assert_eq(integer_values(edited.read_dataset("/keep")), [
+    0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L,
+  ])
+}
+
+///|
 test "deletion rejects malformed overlap before returning a changed image" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(4096)

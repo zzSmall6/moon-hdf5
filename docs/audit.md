@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 600 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 601 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -258,6 +258,22 @@ One regression extends the suite from 599 to 600 tests per target.
 `verify_writer_hard_links.py` now also checks an HDF5 object-reference dataset
 whose entries address objects through root, group-prefix and exact aliases.
 The registry remains at 0.4.4; no publication accompanies this work.
+
+## Post-release implicit-index deletion
+
+Dataset deletion now reclaims the complete dense maximum-grid array backing an
+unfiltered, early-allocated implicit chunk index. Filter pipelines remain
+excluded because their stored slot sizes are not represented by the implicit
+address-only index. Live implicit datasets participate in overlap validation
+using the same maximum-grid calculation, while implicit relocation and resize
+remain explicit limitations.
+
+One regression extends the suite from 600 to 601 tests per target.
+`verify_implicit_deletion_space.py` deletes a fixture dataset with nine chunk
+slots, checks the exact 216-byte free-space increase and HDF5 free sections,
+preserves a live implicit neighbour and a contiguous dataset, then reopens the
+output and creates another 216-byte dataset with HDF5 1.14.6. The registry
+remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

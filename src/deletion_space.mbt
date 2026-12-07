@@ -1,4 +1,60 @@
 ///|
+/// Returns the size of the dense chunk array used by an implicit index.
+///
+/// Implicit storage reserves one chunk slot for every coordinate in the
+/// maximum chunk grid, including slots outside the current extent.
+fn implicit_chunk_storage_size(
+  layout : DataLayout,
+  dataspace : Dataspace,
+  datatype : Datatype,
+) -> UInt64? {
+  let rank = dataspace.dimensions.length()
+  guard dataspace.kind == Simple &&
+    rank > 0 &&
+    layout.chunk_dimensions.length() == rank &&
+    dataspace.maximum_dimensions.length() == rank else {
+    return None
+  }
+  let chunk_size = chunk_byte_size(layout.chunk_dimensions, datatype.size).to_int64() catch {
+    _ => return None
+  }
+  guard chunk_size > 0 else { return None }
+  let mut total = 1L
+  for axis in 0..<rank {
+    let maximum = dataspace.maximum_dimensions[axis]
+    let width = layout.chunk_dimensions[axis].to_int64()
+    guard maximum <= 0x7FFFFFFFUL && width > 0 else { return None }
+    let grid = (maximum.reinterpret_as_int64() + width - 1) / width
+    guard grid > 0 && total <= 0x7FFFFFFFL / grid else { return None }
+    total = total * grid
+  }
+  guard total <= 0x7FFFFFFFL / chunk_size else { return None }
+  Some((total * chunk_size).reinterpret_as_uint64())
+}
+
+///|
+fn implicit_chunk_slot_record(
+  address : UInt64,
+  size : UInt64,
+) -> RawChunkRecord {
+  {
+    offsets: [],
+    address,
+    size,
+    mask: 0U,
+    address_offset: -1,
+    address_width: 0,
+    stored_size_offset: -1,
+    stored_size_width: 0,
+    mask_offset: -1,
+    metadata_start: -1,
+    metadata_checksum_offset: -1,
+    page: None,
+    missing_block_index: -1,
+  }
+}
+
+///|
 fn Hdf5File::deletion_raw_sections(
   self : Hdf5File,
   header : ObjectHeader,
@@ -25,7 +81,22 @@ fn Hdf5File::deletion_raw_sections(
       }
     Chunked => {
       let records = match metadata.layout.chunk_index {
-        Implicit => return []
+        Implicit =>
+          if metadata.layout.data_address == absent ||
+            header.first(msg_filter_pipeline) is Some(_) {
+            []
+          } else {
+            match
+              implicit_chunk_storage_size(
+                metadata.layout,
+                metadata.dataspace,
+                metadata.datatype,
+              ) {
+              Some(size) if size > 0UL =>
+                [implicit_chunk_slot_record(metadata.layout.data_address, size)]
+              _ => []
+            }
+          }
         Single(_, _) =>
           if metadata.layout.data_address == absent {
             []
@@ -122,7 +193,6 @@ fn Hdf5File::prepare_deleted_storage(
       }
       if node.address != target.address {
         if datatype_contains_vlen(other.datatype) ||
-          other.layout.chunk_index is Implicit ||
           other.layout.kind() == Virtual {
           return None
         }
