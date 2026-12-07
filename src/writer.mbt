@@ -1244,6 +1244,90 @@ fn copy_dataset_value(value : DatasetValue) -> DatasetValue {
 }
 
 ///|
+fn Hdf5Writer::resolve_writer_reference_path(
+  self : Hdf5Writer,
+  path : String?,
+) -> String? raise Hdf5Error {
+  match path {
+    Some(path) => Some(self.resolve_writer_alias_path(path))
+    None => None
+  }
+}
+
+///|
+fn Hdf5Writer::resolve_writer_reference_value(
+  self : Hdf5Writer,
+  value : DatasetValue,
+) -> DatasetValue raise Hdf5Error {
+  match value {
+    ObjectReference(path) =>
+      ObjectReference(self.resolve_writer_reference_path(path))
+    RegionReference(path, selection) =>
+      RegionReference(
+        self.resolve_writer_reference_path(path),
+        copy_region_selection(selection),
+      )
+    AttributeReference(path, name) =>
+      AttributeReference(self.resolve_writer_reference_path(path), name)
+    Compound(fields) =>
+      Compound(
+        fields.map(field => {
+          name: field.name,
+          value: self.resolve_writer_reference_value(field.value),
+        }),
+      )
+    Elements(items) =>
+      Elements(items.map(item => self.resolve_writer_reference_value(item)))
+    Sequence(items) =>
+      Sequence(items.map(item => self.resolve_writer_reference_value(item)))
+    _ => value
+  }
+}
+
+///|
+fn Hdf5Writer::resolve_writer_reference_values(
+  self : Hdf5Writer,
+  values : Hdf5WriteValues,
+) -> Hdf5WriteValues raise Hdf5Error {
+  match values {
+    ObjectReferenceValues(paths) =>
+      ObjectReferenceValues(
+        paths.map(path => self.resolve_writer_reference_path(path)),
+      )
+    StructuredValues(datatype, items) =>
+      StructuredValues(
+        datatype,
+        items.map(item => self.resolve_writer_reference_value(item)),
+      )
+    _ => values
+  }
+}
+
+///|
+fn Hdf5Writer::resolve_writer_reference_aliases(
+  self : Hdf5Writer,
+) -> Unit raise Hdf5Error {
+  for index in 0..<self.datasets.length() {
+    let dataset = self.datasets[index]
+    self.datasets[index] = {
+      ..dataset,
+      values: self.resolve_writer_reference_values(dataset.values),
+      fill_value: match dataset.fill_value {
+        Some(values) => Some(self.resolve_writer_reference_values(values))
+        None => None
+      },
+    }
+  }
+  for index in 0..<self.attributes.length() {
+    let attribute = self.attributes[index]
+    self.attributes[index] = {
+      ..attribute,
+      values: self.resolve_writer_reference_values(attribute.values),
+    }
+  }
+}
+
+///|
 fn copy_region_selection(
   selection : Hdf5RegionSelection,
 ) -> Hdf5RegionSelection {
@@ -12224,6 +12308,7 @@ pub fn Hdf5Writer::write_to(
       "file-space settings cannot be combined with shared-message output",
     )
   }
+  self.resolve_writer_reference_aliases()
   sink.set_length(0UL)
   let layout = assign_writable_addresses(self, initial_writable_objects(self))
   let objects = layout.objects

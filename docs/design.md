@@ -174,7 +174,9 @@ Numeric output covers signed/unsigned integers, IEEE float16/32/64 and x87
 validates compounds, enums, arrays, sequences, variable-length values and
 references. Variable-length strings and sequences use 16-byte descriptors and
 shared global heaps. References resolve after final layout, so forward targets
-work. Region references use a dedicated heap to avoid mixing payload types.
+work. Hard-link aliases in reference target paths are normalized in every
+prefix before encoding, including references nested in compound, array and
+sequence values. Region references use a dedicated heap to avoid mixing payload types.
 Typed creation and editing methods convert memory values before the normal
 writer validation and encoding, so contiguous, compact, chunked, external and
 virtual layouts share the same conversion rules.

@@ -53,6 +53,14 @@ def verify() -> None:
             assert isinstance(handle["/source/latest"], h5py.Dataset)
             assert handle["/source/created"].attrs["unit"] == b"count"
             np.testing.assert_array_equal(handle["/source/created"][:], [7, 8])
+            resolved_names = [
+                handle[reference].name for reference in handle["/aliased_references"][:]
+            ]
+            assert resolved_names == [
+                "/source/data",
+                "/source/data",
+                "/source/created",
+            ]
             np.testing.assert_array_equal(handle["/source_alias/data"][:], [4, 5, 6])
             np.testing.assert_array_equal(handle["/source/data_alias"][:], [4, 5, 6])
             assert sorted(handle["/links"]) == [f"alias_{index}" for index in range(10)]

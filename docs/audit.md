@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 599 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 600 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -243,6 +243,21 @@ and aliases, checks a dense group, a named-datatype alias, an alias-of-alias,
 objects created through root and nested alias prefixes, HDF5 continued
 creation on both canonical and aliased paths, reopen and MoonBit reads. The
 registry remains at 0.4.4; no publication accompanies this work.
+
+## Post-release aliased-reference output
+
+Writer reference values resolve hard-link aliases before address assignment.
+Legacy and version-4 object, region and attribute references accept canonical
+paths, exact aliases and paths below group aliases, including references nested
+in compounds, arrays and variable-length sequences. Normalization happens
+before any sink bytes change, so a missing target still fails without a partial
+output image. Callback-provided source values continue to use their caller's
+paths because they are not resident in the builder.
+
+One regression extends the suite from 599 to 600 tests per target.
+`verify_writer_hard_links.py` now also checks an HDF5 object-reference dataset
+whose entries address objects through root, group-prefix and exact aliases.
+The registry remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

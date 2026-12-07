@@ -26,6 +26,16 @@ fn main {
     )
     writer.add_soft_link("/source_alias", "latest", "created")
     writer.add_hard_link("/", "created_alias", "/source_alias/created")
+    let reference_type = @lib.Datatype::write_object_reference()
+    writer.add_dataset(
+      "/aliased_references",
+      [3UL],
+      @lib.StructuredValues(reference_type, [
+        @lib.ObjectReference(Some("/source_alias/data")),
+        @lib.ObjectReference(Some("/source/data_alias")),
+        @lib.ObjectReference(Some("/created_alias")),
+      ]),
+    )
     writer.add_group("/links")
     for index in 0..<10 {
       writer.add_hard_link(
