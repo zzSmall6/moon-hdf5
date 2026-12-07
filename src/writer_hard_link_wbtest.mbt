@@ -41,7 +41,7 @@ test "writer hard links resolve groups datasets and committed datatypes" {
 }
 
 ///|
-test "writer hard links use dense groups and reject invalid aliases" {
+test "writer hard links use dense groups and resolve alias prefixes" {
   let writer = Hdf5Writer::new()
   writer.add_group("/links")
   writer.add_group("/tree")
@@ -50,6 +50,25 @@ test "writer hard links use dense groups and reject invalid aliases" {
     writer.add_hard_link("/links", "alias_" + index.to_string(), "/target")
   }
   writer.add_hard_link("/", "alias_of_alias", "/links/alias_0")
+  writer.add_hard_link("/", "tree_alias", "/tree")
+  writer.add_group("/tree_alias/nested")
+  writer.add_dataset("/tree_alias/new", [2UL], Int32Values([11, 12]))
+  writer.add_group("/tree/inner")
+  writer.add_hard_link("/tree", "inner_alias", "/tree/inner")
+  writer.add_dataset("/tree/inner_alias/deep", [1UL], Int32Values([13]))
+  writer.add_committed_datatype(
+    "/tree_alias/integer",
+    Datatype::write_integer(true, 4),
+  )
+  writer.add_attribute(
+    "/tree_alias/new",
+    "unit",
+    [],
+    FixedStringValues(["count"], 8),
+  )
+  writer.add_soft_link("/tree_alias", "latest", "new")
+  writer.add_external_link("/tree_alias", "external", "target.h5", "/remote")
+  writer.add_hard_link("/", "new_alias", "/tree_alias/new")
   let file = Hdf5File::parse(writer.encode())
   let header = file.object_header_at(file.resolve("/links").address)
   assert_eq(header.find(msg_link).length(), 0)
@@ -63,6 +82,35 @@ test "writer hard links use dense groups and reject invalid aliases" {
   assert_eq(
     file.resolve("/alias_of_alias").address,
     file.resolve("/target").address,
+  )
+  assert_eq(file.resolve("/tree_alias/nested").kind, Group)
+  assert_eq(
+    file.resolve("/tree_alias/new").address,
+    file.resolve("/tree/new").address,
+  )
+  assert_eq(
+    file.resolve("/new_alias").address,
+    file.resolve("/tree/new").address,
+  )
+  assert_eq(
+    file.resolve("/tree/inner_alias/deep").address,
+    file.resolve("/tree/inner/deep").address,
+  )
+  assert_eq(
+    file.resolve("/tree_alias/integer").address,
+    file.resolve("/tree/integer").address,
+  )
+  assert_eq(file.read_dataset("/tree_alias/new").datatype.class, 0)
+  assert_eq(file.attributes("/tree/new")[0].name, "unit")
+  assert_eq(file.resolve("/tree/latest").path, "/tree/new")
+  assert_eq(
+    file.resolve("/tree_alias/latest").address,
+    file.resolve("/tree/new").address,
+  )
+  assert_true(
+    file
+    .walk()
+    .any(node => node.path == "/tree/external" && node.kind == Unknown),
   )
   assert_true(
     try {
@@ -84,8 +132,7 @@ test "writer hard links use dense groups and reject invalid aliases" {
   )
   assert_true(
     try {
-      writer.add_hard_link("/", "tree_alias", "/tree")
-      writer.add_dataset("/tree_alias/new", [1UL], Int32Values([1]))
+      writer.add_dataset("/links/alias_0/child", [1UL], Int32Values([1]))
       false
     } catch {
       InvalidArgument(_) => true

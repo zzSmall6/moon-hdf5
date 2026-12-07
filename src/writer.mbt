@@ -1982,14 +1982,31 @@ fn Hdf5Writer::resolve_object_path(
   self : Hdf5Writer,
   path : String,
 ) -> String raise Hdf5Error {
+  let normalized = self.resolve_writer_alias_path(path)
+  guard self.has_object(normalized) else {
+    raise InvalidArgument("writer object does not exist: " + normalized)
+  }
+  normalized
+}
+
+///|
+/// Resolves hard-link aliases in every path prefix, leaving ordinary path
+/// components untouched. The returned path is canonical and may be used for
+/// object lookup or as the base for a new group entry.
+fn Hdf5Writer::resolve_writer_alias_path(
+  self : Hdf5Writer,
+  path : String,
+) -> String raise Hdf5Error {
   let normalized = canonical_writer_path(path)
-  if self.has_object(normalized) {
-    return normalized
+  let mut current = "/"
+  for segment in writer_path_segments(normalized) {
+    let candidate = writer_soft_link_path(current, segment)
+    current = match self.hard_link_indices.get(candidate) {
+      Some(index) => self.hard_links[index].target_path
+      None => candidate
+    }
   }
-  match self.hard_link_indices.get(normalized) {
-    Some(index) => self.hard_links[index].target_path
-    None => raise InvalidArgument("writer object does not exist: " + normalized)
-  }
+  current
 }
 
 ///|
@@ -2143,7 +2160,7 @@ pub fn Hdf5Writer::add_group(
   self : Hdf5Writer,
   path : String,
 ) -> Unit raise Hdf5Error {
-  self.ensure_groups(canonical_writer_path(path))
+  self.ensure_groups(self.resolve_writer_alias_path(path))
 }
 
 ///|
@@ -2156,7 +2173,7 @@ pub fn Hdf5Writer::add_committed_datatype(
   path : String,
   datatype : Datatype,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a datatype cannot replace the root group")
   }
@@ -2184,7 +2201,7 @@ pub fn Hdf5Writer::add_hard_link(
 ) -> Unit raise Hdf5Error {
   validate_writer_link_name(name, "hard link")
   validate_writer_link_message_size(name, 11, "hard link")
-  let normalized_parent = canonical_writer_path(parent_path)
+  let normalized_parent = self.resolve_writer_alias_path(parent_path)
   let resolved_target = self.resolve_object_path(target_path)
   let link_path = writer_soft_link_path(normalized_parent, name)
   guard !self.has_entry(link_path) else {
@@ -2218,7 +2235,7 @@ pub fn Hdf5Writer::add_soft_link(
     @utf8.encode(target).length(),
     "soft link",
   )
-  let normalized_parent = canonical_writer_path(parent_path)
+  let normalized_parent = self.resolve_writer_alias_path(parent_path)
   let link_path = writer_soft_link_path(normalized_parent, name)
   guard !self.has_entry(link_path) else {
     raise InvalidArgument("writer object path already exists")
@@ -2249,7 +2266,7 @@ pub fn Hdf5Writer::add_external_link(
     5 + @utf8.encode(target_file).length() + @utf8.encode(target_path).length(),
     "external link",
   )
-  let normalized_parent = canonical_writer_path(parent_path)
+  let normalized_parent = self.resolve_writer_alias_path(parent_path)
   let link_path = writer_soft_link_path(normalized_parent, name)
   guard !self.has_entry(link_path) else {
     raise InvalidArgument("writer object path already exists")
@@ -2275,7 +2292,7 @@ pub fn Hdf5Writer::add_dataset(
   values : Hdf5WriteValues,
   fill_value? : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -2316,7 +2333,7 @@ pub fn Hdf5Writer::add_null_dataset(
   path : String,
   datatype : Datatype,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -2359,7 +2376,7 @@ pub fn Hdf5Writer::add_dataset_from_source(
   source : &Hdf5ValueSource,
   fill_value? : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -2417,7 +2434,7 @@ pub fn Hdf5Writer::add_compact_dataset(
   values : Hdf5WriteValues,
   fill_value? : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -2500,7 +2517,7 @@ pub fn Hdf5Writer::add_external_dataset(
   slots : Array[Hdf5ExternalSlot],
   fill_value? : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -2991,7 +3008,7 @@ pub fn Hdf5Writer::add_chunked_dataset(
   fill_value? : Hdf5WriteValues,
   filters~ : Array[Hdf5WriteFilter] = [],
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -3054,7 +3071,7 @@ pub fn Hdf5Writer::add_chunked_dataset_from_source(
   fill_value? : Hdf5WriteValues,
   filters~ : Array[Hdf5WriteFilter] = [],
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -3105,7 +3122,7 @@ fn Hdf5Writer::writer_dataset_index(
   self : Hdf5Writer,
   path : String,
 ) -> Int32 raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   match self.datasets.search_by(dataset => dataset.path == normalized) {
     Some(index) => index
     None => raise InvalidArgument("writer dataset does not exist")
@@ -3304,7 +3321,7 @@ pub fn Hdf5Writer::add_extensible_dataset(
   fill_value? : Hdf5WriteValues,
   filters~ : Array[Hdf5WriteFilter] = [],
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -3368,7 +3385,7 @@ pub fn Hdf5Writer::add_extensible_dataset_from_source(
   fill_value? : Hdf5WriteValues,
   filters~ : Array[Hdf5WriteFilter] = [],
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
@@ -3964,11 +3981,10 @@ fn Hdf5Writer::add_attribute_with_dataspace(
   dataspace_kind : DataspaceKind,
   values : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(object_path)
-  guard self.has_object(normalized) || self.has_hard_link(normalized) else {
+  let normalized = self.resolve_writer_alias_path(object_path)
+  guard self.has_object(normalized) else {
     raise InvalidArgument("attribute target does not exist")
   }
-  let normalized = self.resolve_object_path(normalized)
   let encoded_name = @utf8.encode(name)
   guard encoded_name.length() > 0 && encoded_name.length() < 65535 else {
     raise InvalidArgument("attribute name is empty or too long")

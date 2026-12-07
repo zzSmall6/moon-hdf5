@@ -160,9 +160,11 @@ null dataset with no raw-data address.
 New objects include groups, contiguous, compact, chunked, external and virtual
 datasets, committed datatypes, attributes and hard/soft/external links. Hard
 links are recorded as additional group entries to an existing object address;
-new-file parents use canonical group paths while targets may be canonical
-objects or earlier hard-link aliases. Compact payloads are limited to 65,524
-bytes. Chunked output supports fixed-array indexes, an
+targets may be canonical objects or earlier hard-link aliases. Writer paths
+resolve aliases in every prefix, so new groups, datasets, datatypes,
+attributes and links may be created through a group alias and still land in the
+canonical group. Dataset and soft/external-link parents remain invalid.
+Compact payloads are limited to 65,524 bytes. Chunked output supports fixed-array indexes, an
 extensible-array index for one unlimited axis and a v2 B-tree for multiple
 unlimited axes. The v2 tree is bulk-built from the final chunk set. Source-backed
 chunks use the same indexes but keep only per-chunk sizes during planning.

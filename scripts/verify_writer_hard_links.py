@@ -43,6 +43,16 @@ def verify() -> None:
             assert object_address(handle["/types/i32"]) == object_address(
                 handle["/type_alias"]
             )
+            assert object_address(handle["/source/created"]) == object_address(
+                handle["/source_alias/created"]
+            )
+            assert object_address(handle["/source/created"]) == object_address(
+                handle["/created_alias"]
+            )
+            assert isinstance(handle["/source/nested"], h5py.Group)
+            assert isinstance(handle["/source/latest"], h5py.Dataset)
+            assert handle["/source/created"].attrs["unit"] == b"count"
+            np.testing.assert_array_equal(handle["/source/created"][:], [7, 8])
             np.testing.assert_array_equal(handle["/source_alias/data"][:], [4, 5, 6])
             np.testing.assert_array_equal(handle["/source/data_alias"][:], [4, 5, 6])
             assert sorted(handle["/links"]) == [f"alias_{index}" for index in range(10)]
@@ -58,10 +68,20 @@ def verify() -> None:
                 b"continued_alias",
             )
             assert "continued_alias" in handle["/links"]
+            handle["/source_alias"].create_dataset(
+                "continued_from_alias", data=np.array([13, 14], dtype="<i4")
+            )
+            assert "continued_from_alias" in handle["/source"]
         with h5py.File(path, "r") as handle:
             verify_address = object_address(handle["/source/data"])
             assert object_address(handle["/links/continued_alias"]) == verify_address
             np.testing.assert_array_equal(handle["/links/continued_alias"][:], [4, 5, 6])
+            assert object_address(handle["/source/continued_from_alias"]) == object_address(
+                handle["/source_alias/continued_from_alias"]
+            )
+            np.testing.assert_array_equal(
+                handle["/source_alias/continued_from_alias"][:], [13, 14]
+            )
         subprocess.run(
             [
                 "moon",

@@ -35,7 +35,8 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   attributes, links, committed types, variable-length values and references.
   `Hdf5Resolver` accesses caller-registered external files.
 - **Write:** groups, datasets and attributes with scalar/simple/null
-  dataspaces, hard/soft/external links; resizable chunked storage,
+  dataspaces, hard/soft/external links and alias-prefix object creation;
+  resizable chunked storage,
   built-in/custom filters, fills, references and dense/shared metadata.
 - **Convert:** `*_as`, `convert_to` and `*_typed` APIs use strict conversion by
   default. Lossy and no-conversion policies are explicit options.

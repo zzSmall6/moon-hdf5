@@ -231,15 +231,18 @@ continued dataset creation, reopen and MoonBit reads. The registry remains at
 `Hdf5Writer::add_hard_link` adds a group link to an existing group, dataset or
 committed datatype. Targets may be canonical object paths or earlier hard-link
 aliases; compact and dense groups encode the same target address, creation
-order and new-file address width. Attributes addressed through an alias apply
-to the target object. Duplicate paths, missing targets and object creation
-below an alias parent are rejected explicitly.
+order and new-file address width. Writer paths resolve hard-link aliases in
+every prefix, so attributes and new groups, datasets, committed datatypes and
+links addressed through a group alias apply to the canonical group. Duplicate
+paths and missing targets are rejected explicitly, as are dataset or
+soft/external-link parents.
 
 Two regressions extend the suite from 597 to 599 tests per target.
 `verify_writer_hard_links.py` compares object addresses across canonical paths
 and aliases, checks a dense group, a named-datatype alias, an alias-of-alias,
-HDF5 continued hard-link creation, reopen and MoonBit reads. The registry
-remains at 0.4.4; no publication accompanies this work.
+objects created through root and nested alias prefixes, HDF5 continued
+creation on both canonical and aliased paths, reopen and MoonBit reads. The
+registry remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

@@ -16,6 +16,16 @@ fn main {
     writer.add_hard_link("/", "source_alias", "/source")
     writer.add_hard_link("/source", "data_alias", "/source/data")
     writer.add_hard_link("/", "type_alias", "/types/i32")
+    writer.add_group("/source_alias/nested")
+    writer.add_dataset("/source_alias/created", [2UL], @lib.Int32Values([7, 8]))
+    writer.add_attribute(
+      "/source_alias/created",
+      "unit",
+      [],
+      @lib.FixedStringValues(["count"], 8),
+    )
+    writer.add_soft_link("/source_alias", "latest", "created")
+    writer.add_hard_link("/", "created_alias", "/source_alias/created")
     writer.add_group("/links")
     for index in 0..<10 {
       writer.add_hard_link(

@@ -97,7 +97,7 @@ pub fn Hdf5Writer::add_virtual_dataset(
   fill_value? : DatasetValue,
   maximum_dimensions? : Array[UInt64?],
 ) -> Unit raise Hdf5Error {
-  let normalized = canonical_writer_path(path)
+  let normalized = self.resolve_writer_alias_path(path)
   guard normalized != "/" else {
     raise InvalidArgument("a dataset cannot replace the root group")
   }
