@@ -587,13 +587,7 @@ fn read_source_chunked_with_filters(
       raise InvalidField("chunk element size does not match datatype")
     }
     match layout.chunk_index {
-      Single(_, _) => {
-        guard dataspace.maximum_dimensions == dataspace.dimensions &&
-          dataspace.dimensions ==
-          layout.chunk_dimensions.map(size => size.to_uint64()) else {
-          raise InvalidField("single chunk dimensions must match dataspace")
-        }
-      }
+      Single(_, _) => validate_single_chunk_dataspace(layout, dataspace)
       Implicit => {
         guard filters.length() == 0 else {
           raise InvalidField("implicit chunks cannot have filters")
@@ -750,13 +744,7 @@ fn read_chunked_with_filters(
       raise InvalidField("chunk element size does not match datatype")
     }
     match layout.chunk_index {
-      Single(_, _) => {
-        guard dataspace.maximum_dimensions == dataspace.dimensions &&
-          dataspace.dimensions ==
-          layout.chunk_dimensions.map(size => size.to_uint64()) else {
-          raise InvalidField("single chunk dimensions must match dataspace")
-        }
-      }
+      Single(_, _) => validate_single_chunk_dataspace(layout, dataspace)
       Implicit => {
         guard filters.length() == 0 else {
           raise InvalidField("implicit chunks cannot have filters")

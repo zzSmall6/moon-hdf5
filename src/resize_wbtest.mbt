@@ -363,6 +363,56 @@ test "existing files append fixed-array chunks within their maximum extent" {
 }
 
 ///|
+test "single-chunk datasets resize and append within their maximum extent" {
+  let file = Hdf5File::parse(@fs.read_file_to_bytes("testdata/layout_v4.h5"))
+  let shrunk = file.read_dataset("/single/shrunk")
+  assert_true(shrunk.layout.chunk_index is Single(_, _))
+  assert_eq(shrunk.dataspace.dimensions, [2UL, 4UL])
+  assert_eq(shrunk.dataspace.maximum_dimensions, [4UL, 4UL])
+  assert_eq(resize_test_integers(shrunk), [0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L])
+
+  let appended_bytes = file.append_dataset(
+    "/single/shrunk",
+    [2UL, 4UL],
+    Int32Values([100, 101, 102, 103, 104, 105, 106, 107]),
+  ) catch {
+    error => fail("append single chunk: " + error.message())
+  }
+  let appended = Hdf5File::parse(appended_bytes)
+  assert_true(
+    appended.read_dataset("/single/shrunk").layout.chunk_index is Single(_, _),
+  )
+  assert_eq(resize_test_integers(appended.read_dataset("/single/shrunk")), [
+    0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 100L, 101L, 102L, 103L, 104L, 105L, 106L, 107L,
+  ])
+
+  let partial = Hdf5File::parse(
+    appended.resize_dataset("/single/shrunk", [1UL, 3UL]),
+  )
+  assert_eq(resize_test_integers(partial.read_dataset("/single/shrunk")), [
+    0L, 1L, 2L,
+  ])
+  let regrown = Hdf5File::parse(
+    partial.resize_dataset("/single/shrunk", [4UL, 4UL]),
+  )
+  assert_eq(resize_test_integers(regrown.read_dataset("/single/shrunk")), [
+    0L, 1L, 2L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L,
+  ])
+
+  let empty = Hdf5File::parse(
+    appended.resize_dataset("/single/shrunk", [0UL, 4UL]),
+  )
+  assert_eq(resize_test_integers(empty.read_dataset("/single/shrunk")), [])
+  let refilled = Hdf5File::parse(
+    empty.resize_dataset("/single/shrunk", [4UL, 4UL]),
+  )
+  assert_eq(
+    resize_test_integers(refilled.read_dataset("/single/shrunk")),
+    Array::make(16, -1L),
+  )
+}
+
+///|
 test "existing files append variable-length values beyond the index entries" {
   let writer = Hdf5Writer::new()
   let initial = ["moon"]

@@ -200,11 +200,12 @@ payloads before rewriting fixed-width descriptors. Old payloads remain
 unreferenced.
 
 `resize_dataset` rewrites the simple dataspace, sanitizes partial boundary
-chunks and prunes fully removed records from v1/v2 B-tree, fixed-array and
-extensible-array indexes. Fixed-array datasets stay within their declared
-maximum extent. Regrowing returns fill values in discarded regions.
-`append_dataset` grows axes whose maximum permits it, including finite
-fixed-array axes, and patches each affected chunk at the old trailing corner.
+chunks and prunes fully removed records from v1/v2 B-tree, single-chunk,
+fixed-array and extensible-array indexes. Fixed-array and single-chunk datasets
+stay within their declared maximum extent. Regrowing returns fill values in
+discarded regions. `append_dataset` grows axes whose maximum permits it,
+including finite fixed-array and single-chunk axes, and patches each affected
+chunk at the old trailing corner.
 Variable-length and reference heap prefixes are copied verbatim from the prior
 EOF to preserve alignment.
 
@@ -267,6 +268,9 @@ v2 record widths remain unchanged. Zero extents use valid empty
 trees. Regrowth reads removed regions as fill. Old index pages remain allocated.
 Fixed-array shrinking clears removed address/size/mask entries in place and
 updates each affected page or block checksum; page allocation bits remain set.
+Single-chunk shrinking keeps the sole chunk for a nonzero extent and clears its
+address, stored size and mask when any dimension reaches zero, so subsequent
+growth reads fill. Its chunk shape remains the declared maximum extent.
 Extensible-array shrinking clears removed address/size/mask slots in place,
 updates each affected block/page checksum and recomputes the highest retained
 slot in the header. Allocated metadata blocks, page bitmap bits and realized

@@ -1883,11 +1883,7 @@ fn single_chunk_slot_record(
   guard layout.chunk_index is Single(stored_size, mask) else {
     raise InvalidField("expected a single chunk index")
   }
-  guard metadata.dataspace.maximum_dimensions == metadata.dataspace.dimensions &&
-    metadata.dataspace.dimensions ==
-    layout.chunk_dimensions.map(size => size.to_uint64()) else {
-    raise InvalidField("single chunk dimensions must match dataspace")
-  }
+  validate_single_chunk_dataspace(layout, metadata.dataspace)
   let message = match header.first(msg_data_layout) {
     Some(message) => message
     None =>

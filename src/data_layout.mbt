@@ -85,6 +85,25 @@ pub fn DataLayout::chunk_shape(self : DataLayout) -> Array[UInt32] {
 }
 
 ///|
+fn validate_single_chunk_dataspace(
+  layout : DataLayout,
+  dataspace : Dataspace,
+) -> Unit raise Hdf5Error {
+  let rank = dataspace.dimensions.length()
+  guard dataspace.maximum_dimensions.length() == rank &&
+    layout.chunk_dimensions.length() == rank else {
+    raise InvalidField("single chunk dimensions must match dataspace")
+  }
+  for axis in 0..<rank {
+    let chunk = layout.chunk_dimensions[axis].to_uint64()
+    guard dataspace.dimensions[axis] <= chunk &&
+      dataspace.maximum_dimensions[axis] == chunk else {
+      raise InvalidField("single chunk dimensions must match dataspace")
+    }
+  }
+}
+
+///|
 fn parse_data_layout(
   message : HeaderMessage,
   offset_size : Int32,

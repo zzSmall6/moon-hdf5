@@ -44,7 +44,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 581 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 582 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -53,10 +53,11 @@ Interoperability scripts cover datatypes/conversion, filters, references,
 external/virtual data, dense/shared metadata and continued writes. Space tests
 compare persisted sections with `H5Fget_free_sections`, verify exact accounting,
 allocate again with HDF5 and reopen. Resize checks cover v1/v2 B-trees,
-fixed-array and extensible-array indexes, 4-/8-byte addresses, user blocks,
-compression, sparse/zero extents, partial chunks and manager/no-manager files.
-Append checks cover fixed-array trailing-corner growth with 4-/8-byte addresses,
-filters, endian variants and continued HDF5 writes.
+single-chunk, fixed-array and extensible-array indexes, 4-/8-byte addresses,
+user blocks, compression, sparse/zero extents, partial chunks and
+manager/no-manager files. Append checks cover fixed-array and single-chunk
+trailing-corner growth with 4-/8-byte addresses, filters, endian variants and
+continued HDF5 writes.
 Sparse 16 GB logical extents are resized with a 1 GB process address-space
 limit, checking untouched stored bytes, discarded-value fills and HDF5 rewrites.
 Filter-probe regressions check boundary-only decoding, v2 size-field widening
@@ -137,7 +138,7 @@ shrinking, nested descriptors, legacy/version-4 reference datasets, reference
 sequences and compound string/reference values. The suite was then 579 tests
 per target. The registry remains at 0.4.4; no publication accompanies this work.
 
-## Post-release fixed-array resize and append
+## Post-release index resize and append
 
 Chunked datasets using the fixed-array index now support shrink, mixed resize
 and regrowth within their declared maximum extent. Fully removed entries have
@@ -152,12 +153,19 @@ remaining within the declared maximum shape. New elements use the fill value
 unless covered by the appended block. Existing pages are patched in place and
 missing pages are allocated inside the existing data block.
 
+Single-chunk datasets left in that index form after an HDF5 shrink are now read
+with their fixed chunk shape. Partial shrinking fills discarded cells in the
+sole chunk. A zero extent clears its address, stored size and mask, and append
+or regrowth up to the maximum reads fill outside newly written blocks.
+
 `verify_fixed_array_resize.py` independently checks 4-/8-byte addresses,
 filtered and unfiltered big-/little-endian data, fills, continued HDF5 writes,
 and nested vlen heap ownership. `verify_fixed_array_append.py` checks appends
 over the same address, filter and endian matrix, plus HDF5 growth to the
-maximum. Two new MoonBit regressions cover 581 tests per target. The registry
-remains at 0.4.4; no publication accompanies this work.
+maximum. `verify_single_chunk_resize.py` checks single-chunk append, partial and
+zero-extent shrinking, regrowth and continued HDF5 writes. Three new MoonBit
+regressions cover 582 tests per target. The registry remains at 0.4.4; no
+publication accompanies this work.
 
 ## Migration and retained boundaries
 

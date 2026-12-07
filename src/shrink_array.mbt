@@ -122,3 +122,37 @@ fn Hdf5File::clear_shrunk_fixed_array_records(
   }
   output.unsafe_reinterpret_as_bytes()
 }
+
+///|
+fn Hdf5File::clear_shrunk_single_chunk_records(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+) -> Bytes raise Hdf5Error {
+  let output = self.bytes.to_fixedarray()
+  let absent = btree_v1_undefined_address(self.superblock.offset_size)
+  let record = single_chunk_slot_record(
+    header,
+    metadata,
+    chunk_byte_size(metadata.layout.chunk_dimensions, metadata.datatype.size),
+    self.superblock.length_size,
+  )
+  if record.address == absent {
+    return self.bytes
+  }
+  patch_chunk_address_field(output, record, absent)
+  if record.stored_size_offset >= 0 {
+    patch_stored_size_field(output, record, 0UL)
+  }
+  if record.mask_offset >= 0 {
+    patch_chunk_mask_field(output, record, 0U)
+  }
+  if record.metadata_start >= 0 && record.metadata_checksum_offset >= 0 {
+    patch_metadata_checksum_in_place(
+      output,
+      record.metadata_start,
+      record.metadata_checksum_offset,
+    )
+  }
+  output.unsafe_reinterpret_as_bytes()
+}

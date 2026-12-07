@@ -18,11 +18,7 @@ fn read_direct_chunks(
   let start = address_to_offset(layout.data_address, base_address)
   match layout.chunk_index {
     Single(stored_size, mask) => {
-      guard dataspace.maximum_dimensions == dataspace.dimensions &&
-        dataspace.dimensions ==
-        layout.chunk_dimensions.map(size => size.to_uint64()) else {
-        raise InvalidField("single chunk dimensions must match dataspace")
-      }
+      validate_single_chunk_dataspace(layout, dataspace)
       guard stored_size is Some(_) || filters.length() == 0 else {
         raise InvalidField("filtered single chunk is missing its stored size")
       }
@@ -169,11 +165,7 @@ fn read_source_direct_chunks(
   let start = source_address_to_offset(layout.data_address, base_address)
   match layout.chunk_index {
     Single(stored_size, mask) => {
-      guard dataspace.maximum_dimensions == dataspace.dimensions &&
-        dataspace.dimensions ==
-        layout.chunk_dimensions.map(size => size.to_uint64()) else {
-        raise InvalidField("single chunk dimensions must match dataspace")
-      }
+      validate_single_chunk_dataspace(layout, dataspace)
       guard stored_size is Some(_) || filters.length() == 0 else {
         raise InvalidField("filtered single chunk is missing its stored size")
       }

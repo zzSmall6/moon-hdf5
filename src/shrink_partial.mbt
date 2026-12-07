@@ -41,16 +41,32 @@ fn Hdf5File::sanitize_partial_shrink(
     metadata.layout.chunk_dimensions,
     metadata.datatype.size,
   )
-  let records = collect_raw_chunk_records(
-    self.bytes,
-    metadata.layout,
-    metadata.dataspace,
-    metadata.datatype,
-    filters,
-    self.superblock.offset_size,
-    self.superblock.length_size,
-    self.superblock.base_address,
-  )
+  let records = if metadata.layout.chunk_index is Single(_, _) {
+    if metadata.layout.data_address ==
+      btree_v1_undefined_address(self.superblock.offset_size) {
+      []
+    } else {
+      [
+        single_chunk_slot_record(
+          header,
+          metadata,
+          chunk_size,
+          self.superblock.length_size,
+        ),
+      ]
+    }
+  } else {
+    collect_raw_chunk_records(
+      self.bytes,
+      metadata.layout,
+      metadata.dataspace,
+      metadata.datatype,
+      filters,
+      self.superblock.offset_size,
+      self.superblock.length_size,
+      self.superblock.base_address,
+    )
+  }
   let space = self.chunk_space_patch(header, metadata)
   let output = self.bytes.to_fixedarray()
   let tail = @buffer.Buffer::Buffer()

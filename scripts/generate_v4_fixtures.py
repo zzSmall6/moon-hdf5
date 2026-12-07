@@ -13,6 +13,10 @@ def generate(destination: Path) -> None:
             expected[f"single/{name}"] = values
         group.create_dataset("unallocated", shape=(3, 4), chunks=(3, 4), dtype="<i4", fillvalue=-7, compression="gzip", track_times=False)
         expected["single/unallocated"] = np.full((3, 4), -7)
+        shrunk = group.create_dataset("shrunk", shape=(4, 4), maxshape=(4, 4), chunks=(4, 4), dtype=">i4", fillvalue=-1, track_times=False)
+        shrunk[:] = np.arange(16, dtype=">i4").reshape(4, 4)
+        shrunk.resize((2, 4))
+        expected["single/shrunk"] = np.arange(8, dtype=">i4").reshape(2, 4)
         dataset = group.create_dataset("skipped", shape=(4,), chunks=(4,), dtype="<i4", compression="gzip", track_times=False)
         raw = np.array([1, 2, 3, 4], dtype="<i4")
         dataset.id.write_direct_chunk((0,), raw.tobytes(), filter_mask=1)

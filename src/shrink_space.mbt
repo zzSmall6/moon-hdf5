@@ -9,7 +9,8 @@ fn Hdf5File::prepare_shrunk_storage(
   guard metadata.layout.chunk_index is BTreeV1 ||
     metadata.layout.chunk_index is BTreeV2(_) ||
     metadata.layout.chunk_index is ExtensibleArray(_) ||
-    metadata.layout.chunk_index is FixedArray(_) else {
+    metadata.layout.chunk_index is FixedArray(_) ||
+    metadata.layout.chunk_index is Single(_, _) else {
     return (self.bytes, None)
   }
   let mut shrinking = false
@@ -78,6 +79,9 @@ fn Hdf5File::prepare_shrunk_storage(
   }
   if metadata.layout.chunk_index is FixedArray(_) {
     return (self.clear_shrunk_fixed_array_records(records, dimensions), state)
+  }
+  if metadata.layout.chunk_index is Single(_, _) {
+    return (self.clear_shrunk_single_chunk_records(header, metadata), state)
   }
   (
     self.rebuild_existing_chunk_tree(

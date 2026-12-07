@@ -103,6 +103,16 @@ fn main {
       @fs.write_bytes_to_file(args[3], appended)
       return
     }
+    if args.length() == 4 && args[1] == "append-single" {
+      let file = @lib.Hdf5File::parse(@fs.read_file_to_bytes(args[2]))
+      let appended = file.append_dataset(
+        "/data",
+        [2UL, 4UL],
+        Int32Values([100, 101, 102, 103, 104, 105, 106, 107]),
+      )
+      @fs.write_bytes_to_file(args[3], appended)
+      return
+    }
     if args.length() == 4 && args[1] == "create-chunks" {
       let writer = @lib.Hdf5Writer::new()
       writer.add_group("/edits")
