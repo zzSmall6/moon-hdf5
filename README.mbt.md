@@ -34,8 +34,9 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
 - **Read:** compact, contiguous, chunked, external and virtual datasets;
   attributes, links, committed types, variable-length values and references.
   `Hdf5Resolver` accesses caller-registered external files.
-- **Write:** groups, datasets, links and attributes; resizable chunked storage,
-  built-in/custom filters, fills, references and dense/shared metadata.
+- **Write:** groups, scalar/simple/null dataspace datasets, links and
+  attributes; resizable chunked storage, built-in/custom filters, fills,
+  references and dense/shared metadata.
 - **Convert:** `*_as`, `convert_to` and `*_typed` APIs use strict conversion by
   default. Lossy and no-conversion policies are explicit options.
 - **Stream:** `parse_source`, chunk/selection iterators, `Hdf5Sink`, `copy_to`,
@@ -93,7 +94,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-592 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+594 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

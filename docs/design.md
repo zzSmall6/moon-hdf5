@@ -147,6 +147,11 @@ are reported during output planning or emission.
 zero-pads the remainder. Layout addresses are relative to the user-block base,
 while the v3 superblock records the base and an absolute EOF.
 
+Datasets normally use scalar or simple dataspaces. `add_null_dataset` emits an
+HDF5 null dataspace with no elements or raw-data address while retaining the
+datatype and attributes. HDF5 reports the result as an empty dataset, and its
+layout remains immutable.
+
 New objects include groups, contiguous, compact, chunked, external and virtual
 datasets, committed datatypes, attributes and links. Compact payloads are
 limited to 65,524 bytes. Chunked output supports fixed-array indexes, an

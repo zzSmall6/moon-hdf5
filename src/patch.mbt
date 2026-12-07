@@ -3693,6 +3693,9 @@ fn Hdf5File::patch_dataset_values_impl(
     self.superblock.offset_size,
     self.superblock.length_size,
   )
+  guard metadata.dataspace.kind != Null else {
+    raise UnsupportedFeature("null dataspace datasets cannot be patched")
+  }
   let compact = metadata.layout.layout_class == 0
   let contiguous = metadata.layout.layout_class == 1
   let chunked = metadata.layout.layout_class == 2

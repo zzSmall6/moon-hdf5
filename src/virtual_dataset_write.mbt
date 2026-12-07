@@ -118,6 +118,7 @@ pub fn Hdf5Writer::add_virtual_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: maximum,
+    dataspace_kind: Simple,
     values,
     chunk_source: None,
     value_source: None,

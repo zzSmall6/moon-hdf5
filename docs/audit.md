@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 592 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 594 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -197,12 +197,27 @@ reserves remain incompatible with shared-message output and are rejected before
 the sink is changed.
 
 Two save/reopen and manager-routing regressions plus one shared-message failure
-regression extend the suite to 592 tests per target.
+regression extended the suite to 592 tests per target at that stage.
 `verify_writer_file_space.py` checks DRAW, large, manager-free and user-block
 variants: HDF5 creation-plist strategy/threshold/page size, exact free-space
 totals, page-aligned zero-filled sections, compressed data, continued HDF5
 writes, reopen and MoonBit reads. The registry remains at 0.4.4; no publication
 accompanies this work.
+
+## Post-release null dataspace output
+
+`add_null_dataset` creates a version-2 null dataspace while preserving the
+caller datatype and allowing ordinary attributes. The layout uses the
+contiguous class with no raw-data address, so both MoonBit and HDF5 report zero
+stored bytes. Primitive, compound and variable-length string datatypes, scalar
+and empty-simple neighbours, root/duplicate/invalid-datatype failures, HDF5
+continued writes and MoonBit rereads are covered.
+
+Two regressions extend the suite to 594 tests per target.
+`verify_null_dataset_output.py` checks `h5py.Empty` shapes and dtypes, zero
+storage, null-dataset attributes, scalar/empty distinctions, continued HDF5
+dataset creation, reopen and MoonBit reads. The registry remains at 0.4.4; no
+publication accompanies this work.
 
 ## Migration and retained boundaries
 
@@ -211,8 +226,8 @@ not expect shrink/regrow to recover old chunk contents. Variable-length,
 nested variable-length and documented reference shrinking is supported with
 recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
-preserved; `set_file_space_reserve` and `set_file_space_page_size` are additive
-writer options.
+preserved; `set_file_space_reserve`, `set_file_space_page_size` and
+`add_null_dataset` are additive writer APIs.
 
 SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
 allocator, whole-file compaction and general heap/index garbage collection

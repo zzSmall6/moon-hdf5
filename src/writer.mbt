@@ -572,6 +572,7 @@ priv struct WritableDataset {
   path : String
   dimensions : Array[UInt64]
   maximum_dimensions : Array[UInt64]
+  dataspace_kind : DataspaceKind
   /// A zero-element prototype when a source is present.
   values : Hdf5WriteValues
   chunk_source : &Hdf5ChunkSource?
@@ -2223,12 +2224,53 @@ pub fn Hdf5Writer::add_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
     block_dimensions: [],
     storage: WritableContiguous,
     fill_value: copied_fill,
+    chunk_filter_masks: [],
+  })
+}
+
+///|
+/// Adds a contiguous dataset with an HDF5 null dataspace and no elements.
+///
+/// The datatype and any attributes remain addressable, but the dataset has no
+/// shape or payload and cannot be resized or patched. HDF5 reports it as
+/// `h5py.Empty` when opened from Python.
+pub fn Hdf5Writer::add_null_dataset(
+  self : Hdf5Writer,
+  path : String,
+  datatype : Datatype,
+) -> Unit raise Hdf5Error {
+  let normalized = canonical_writer_path(path)
+  guard normalized != "/" else {
+    raise InvalidArgument("a dataset cannot replace the root group")
+  }
+  guard !self.has_entry(normalized) else {
+    raise InvalidArgument("writer object path already exists")
+  }
+  validate_writer_datatype(datatype, 0)
+  self.ensure_groups(writer_parent_path(normalized))
+  self.record_link(normalized)
+  self.datasets.push({
+    path: normalized,
+    dimensions: [],
+    maximum_dimensions: [],
+    dataspace_kind: Null,
+    values: StructuredValues(datatype, []),
+    chunk_source: None,
+    value_source: None,
+    block_dimensions: [],
+    storage: WritableContiguous,
+    fill_value: None,
     chunk_filter_masks: [],
   })
 }
@@ -2283,6 +2325,11 @@ pub fn Hdf5Writer::add_dataset_from_source(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
     values: copy_write_values(prototype),
     chunk_source: None,
     value_source: Some(source),
@@ -2324,6 +2371,11 @@ pub fn Hdf5Writer::add_compact_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
@@ -2408,6 +2460,11 @@ pub fn Hdf5Writer::add_external_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
@@ -2900,6 +2957,7 @@ pub fn Hdf5Writer::add_chunked_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: Simple,
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
@@ -2962,6 +3020,7 @@ pub fn Hdf5Writer::add_chunked_dataset_from_source(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: dimensions.copy(),
+    dataspace_kind: Simple,
     values: copy_write_values(prototype),
     chunk_source: Some(source),
     value_source: None,
@@ -3093,6 +3152,7 @@ pub fn Hdf5Writer::set_chunk_filter_mask(
     path: dataset.path,
     dimensions: dataset.dimensions,
     maximum_dimensions: dataset.maximum_dimensions,
+    dataspace_kind: dataset.dataspace_kind,
     values: dataset.values,
     chunk_source: dataset.chunk_source,
     value_source: dataset.value_source,
@@ -3209,6 +3269,7 @@ pub fn Hdf5Writer::add_extensible_dataset(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: encoded_maximum,
+    dataspace_kind: Simple,
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
@@ -3272,6 +3333,7 @@ pub fn Hdf5Writer::add_extensible_dataset_from_source(
     path: normalized,
     dimensions: dimensions.copy(),
     maximum_dimensions: encoded_maximum,
+    dataspace_kind: Simple,
     values: copy_write_values(prototype),
     chunk_source: Some(source),
     value_source: None,
@@ -3517,6 +3579,7 @@ pub fn Hdf5Writer::resize_dataset(
     path: dataset.path,
     dimensions: dimensions.copy(),
     maximum_dimensions: dataset.maximum_dimensions,
+    dataspace_kind: dataset.dataspace_kind,
     values,
     chunk_source: dataset.chunk_source,
     value_source: dataset.value_source,
@@ -3730,6 +3793,7 @@ pub fn Hdf5Writer::append_dataset(
     path: resized.path,
     dimensions: resized.dimensions,
     maximum_dimensions: resized.maximum_dimensions,
+    dataspace_kind: resized.dataspace_kind,
     values: overlay_write_values(
       resized.values,
       values,
@@ -3807,6 +3871,7 @@ pub fn Hdf5Writer::write_dataset_slab(
     path: resized.path,
     dimensions: resized.dimensions,
     maximum_dimensions: resized.maximum_dimensions,
+    dataspace_kind: resized.dataspace_kind,
     values: overlay_write_values(
       resized.values,
       values,
@@ -5142,6 +5207,11 @@ fn encode_dataspace(
     }
   }
   buffer.to_bytes()
+}
+
+///|
+fn encode_null_dataspace() -> Bytes {
+  b"\x02\x00\x00\x02"
 }
 
 ///|
@@ -10618,25 +10688,29 @@ fn Hdf5Writer::object_payload(
       write_header_message(
         buffer,
         msg_dataspace,
-        match dataset.storage {
-          WritableExtensible(_, _, _) =>
-            encode_dataspace(
-              dataset.dimensions,
-              maximum_dimensions=dataset.maximum_dimensions,
-            )
-          WritableVirtual(_) =>
-            if virtual_dataset_needs_extended_dataspace(
-                dataset.dimensions,
-                dataset.maximum_dimensions,
-              ) {
-              encode_dataspace(
-                dataset.dimensions,
-                maximum_dimensions=dataset.maximum_dimensions,
-              )
-            } else {
-              encode_dataspace(dataset.dimensions)
+        match dataset.dataspace_kind {
+          Null => encode_null_dataspace()
+          _ =>
+            match dataset.storage {
+              WritableExtensible(_, _, _) =>
+                encode_dataspace(
+                  dataset.dimensions,
+                  maximum_dimensions=dataset.maximum_dimensions,
+                )
+              WritableVirtual(_) =>
+                if virtual_dataset_needs_extended_dataspace(
+                    dataset.dimensions,
+                    dataset.maximum_dimensions,
+                  ) {
+                  encode_dataspace(
+                    dataset.dimensions,
+                    maximum_dimensions=dataset.maximum_dimensions,
+                  )
+                } else {
+                  encode_dataspace(dataset.dimensions)
+                }
+              _ => encode_dataspace(dataset.dimensions)
             }
-          _ => encode_dataspace(dataset.dimensions)
         },
       )
       match self.committed_datatype_address(encoded.datatype, objects) {
@@ -10875,11 +10949,7 @@ fn initial_writable_objects(writer : Hdf5Writer) -> Array[WritableObject] {
       address: 0UL,
       raw_address: 0UL,
       dataspace: Some({
-        kind: if dataset.dimensions.length() == 0 {
-          Scalar
-        } else {
-          Simple
-        },
+        kind: dataset.dataspace_kind,
         dimensions: dataset.dimensions.copy(),
         maximum_dimensions: dataset.maximum_dimensions.copy(),
       }),

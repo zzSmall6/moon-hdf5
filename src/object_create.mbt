@@ -807,6 +807,7 @@ pub fn Hdf5File::add_chunked_dataset(
     path: "/",
     dimensions: dimensions.copy(),
     maximum_dimensions: encoded_maximum,
+    dataspace_kind: Simple,
     values: copy_write_values(values),
     chunk_source: None,
     value_source: None,
