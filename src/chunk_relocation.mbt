@@ -5,11 +5,8 @@ fn Hdf5File::relocate_chunk_storage(
   metadata : DatasetMetadata,
   alignment : UInt64,
 ) -> Bytes raise Hdf5Error {
-  guard header.first(msg_external_data_files) is None &&
-    !(metadata.layout.chunk_index is Implicit) else {
-    raise UnsupportedFeature(
-      "chunk relocation requires internal explicit-index storage",
-    )
+  guard header.first(msg_external_data_files) is None else {
+    raise UnsupportedFeature("chunk relocation requires internal storage")
   }
   let info = match self.file_space_info() {
     Some(info) if supports_persisted_raw_space(info) => info
@@ -24,6 +21,45 @@ fn Hdf5File::relocate_chunk_storage(
     None => []
   }
   let records = match metadata.layout.chunk_index {
+    Implicit =>
+      if header.first(msg_filter_pipeline) is Some(_) ||
+        metadata.layout.data_address ==
+        btree_v1_undefined_address(self.superblock.offset_size) {
+        []
+      } else {
+        let size = match
+          implicit_chunk_storage_size(
+            metadata.layout,
+            metadata.dataspace,
+            metadata.datatype,
+          ) {
+          Some(size) if size > 0UL => size
+          _ =>
+            raise InvalidField(
+              "implicit chunk index does not expose a dense storage extent",
+            )
+        }
+        let message = match header.first(msg_data_layout) {
+          Some(message) => message
+          None =>
+            raise InvalidField(
+              "dataset is missing a required object header message",
+            )
+        }
+        let record = implicit_chunk_slot_record(
+          metadata.layout.data_address,
+          size,
+        )
+        [
+          {
+            ..record,
+            address_offset: metadata.layout.data_address_offset,
+            address_width: metadata.layout.data_address_width,
+            metadata_start: message.chunk_start,
+            metadata_checksum_offset: message.checksum_offset,
+          },
+        ]
+      }
     Single(_, _) => {
       let absent = btree_v1_undefined_address(self.superblock.offset_size)
       if metadata.layout.data_address == absent {

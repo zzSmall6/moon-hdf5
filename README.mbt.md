@@ -48,16 +48,18 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   and links, and create/delete objects. Each edit returns a new byte image.
 - **Inspect/reuse space:** `file_space_info` and `free_space_managers` inspect
   persisted sections. Contiguous allocation and `relocate_dataset_storage`
-  reuse persistent aggregate raw-data space; explicit relocation supports
-  contiguous data and chunks with explicit indexes, preserving stored bytes.
+  reuse persistent aggregate raw-data space; relocation supports contiguous
+  data, explicit chunk indexes and implicit maximum-grid spans, preserving
+  stored bytes.
   Paged files route sub-page raw storage through the DRAW manager and pages or
   larger requests through the generic large manager, promoting completed pages.
   When no raw-data manager exists, relocation appends aligned payloads and
   installs a manager for the previous storage.
   Chunk patches reuse free regions and return replaced bytes or shrink tails.
   Object deletion reclaims eligible fixed-width dataset payloads conservatively,
-  including unfiltered implicit maximum-grid chunk arrays; reference-bearing
-  files and vlen data retain storage.
+  including unfiltered implicit maximum-grid spans. Implicit datasets also
+  relocate, resize and append within their bounded maximum extents;
+  reference-bearing files and vlen data retain storage.
   Shrinking clears removed values, prunes chunk indexes and can return removed
   payloads, processing partial boundary chunks individually;
   standalone variable-length strings, sequences and all documented reference
@@ -97,7 +99,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-601 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+605 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

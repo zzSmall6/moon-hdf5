@@ -44,6 +44,216 @@ fn encode_resized_dataspace(
 }
 
 ///|
+/// Initializes implicit-index chunks exposed by growth with the dataset fill
+/// value. HDF5 reserves the full maximum-grid address span, but slots outside
+/// the old current grid may still contain zero padding.
+fn Hdf5File::initialize_implicit_growth(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  dimensions : Array[UInt64],
+) -> Bytes raise Hdf5Error {
+  let layout = metadata.layout
+  guard layout.chunk_index is Implicit else { return self.bytes }
+  let old_dimensions = metadata.dataspace.dimensions
+  let rank = old_dimensions.length()
+  guard dimensions.length() == rank &&
+    layout.chunk_dimensions.length() == rank &&
+    metadata.dataspace.maximum_dimensions.length() == rank else {
+    raise InvalidField("implicit chunk growth rank does not match")
+  }
+  let mut grows = false
+  for axis in 0..<rank {
+    if dimensions[axis] > old_dimensions[axis] {
+      grows = true
+    }
+  }
+  if !grows {
+    return self.bytes
+  }
+  guard header.first(msg_filter_pipeline) is None else {
+    raise InvalidField("implicit chunks cannot have filters")
+  }
+  let absent = btree_v1_undefined_address(self.superblock.offset_size)
+  let current_grid : Array[Int64] = []
+  let maximum_grid : Array[Int64] = []
+  let mut total = 1L
+  let mut maximum_total = 1L
+  for axis in 0..<rank {
+    let width = layout.chunk_dimensions[axis].to_int64()
+    let current = dimensions[axis]
+    let maximum = metadata.dataspace.maximum_dimensions[axis]
+    guard width > 0L && current <= maximum && maximum <= 0x7FFFFFFFUL else {
+      raise InvalidField(
+        "implicit chunk growth exceeds bounded maximum extents",
+      )
+    }
+    let count = (current.reinterpret_as_int64() + width - 1L) / width
+    let maximum_count = (maximum.reinterpret_as_int64() + width - 1L) / width
+    guard count > 0L &&
+      maximum_count > 0L &&
+      total <= 0x7FFFFFFFL / count &&
+      maximum_total <= 0x7FFFFFFFL / maximum_count else {
+      raise InvalidField("implicit chunk growth grid is too large")
+    }
+    current_grid.push(count)
+    maximum_grid.push(maximum_count)
+    total = total * count
+    maximum_total = maximum_total * maximum_count
+  }
+  let chunk_size = chunk_byte_size(
+    layout.chunk_dimensions,
+    metadata.datatype.size,
+  )
+  let chunk_elements = product(
+    layout.chunk_dimensions.map(width => width.to_int64()),
+  )
+  let fill = effective_fill_element(header, metadata.datatype)
+  let fill_chunk = FixedArray::make(chunk_size, b'\x00')
+  write_repeated_element(fill_chunk, fill)
+  let output = self.bytes.to_fixedarray()
+  if layout.data_address == absent {
+    guard maximum_total <= 0x7FFFFFFFL / chunk_size.to_int64() else {
+      raise UnsupportedFeature("implicit chunk storage is too large")
+    }
+    let storage_size = maximum_total.to_int() * chunk_size
+    let storage = FixedArray::make(storage_size, b'\x00')
+    let fill_bytes = Bytes::from_array(fill_chunk.copy())
+    for linear in 0..<total.to_int() {
+      let coordinates : Array[Int64] = Array::make(rank, 0L)
+      let mut remaining = linear.to_int64()
+      let mut axis = rank
+      while axis > 0 {
+        axis = axis - 1
+        coordinates[axis] = remaining % current_grid[axis]
+        remaining = remaining / current_grid[axis]
+      }
+      let mut stored_index = 0L
+      for dimension in 0..<rank {
+        stored_index = stored_index * maximum_grid[dimension] +
+          coordinates[dimension]
+      }
+      storage.blit_from_bytes(
+        stored_index.to_int() * chunk_size,
+        fill_bytes,
+        0,
+        chunk_size,
+      )
+    }
+    let tail = @buffer.Buffer::Buffer()
+    let offset = append_aligned_bytes_to_tail(
+      tail,
+      self.bytes.length(),
+      Bytes::from_array(storage),
+      "allocate implicit chunk storage",
+    )
+    let address = file_offset_to_stored_address(
+      offset,
+      self.superblock.base_address,
+    )
+    guard layout.data_address_offset >= 0 && layout.data_address_width >= 1 else {
+      raise UnsupportedFeature(
+        "implicit layout does not expose a writable address field",
+      )
+    }
+    patch_little_endian_uint(
+      output,
+      layout.data_address_offset,
+      layout.data_address_width,
+      address,
+      "implicit chunk storage address",
+    )
+    let message = match header.first(msg_data_layout) {
+      Some(message) => message
+      None =>
+        raise InvalidField(
+          "dataset is missing a required object header message",
+        )
+    }
+    if message.checksum_offset >= 0 {
+      patch_metadata_checksum_in_place(
+        output,
+        message.chunk_start,
+        message.checksum_offset,
+      )
+    }
+    return self.finish_appended_image(output, tail)
+  }
+  let start = address_to_offset(
+    layout.data_address,
+    self.superblock.base_address,
+  )
+  let mut changed = false
+  for linear in 0..<total.to_int() {
+    let offsets : Array[UInt64] = Array::make(rank, 0UL)
+    let coordinates : Array[Int64] = Array::make(rank, 0L)
+    let mut remaining = linear.to_int64()
+    let mut wholly_new = false
+    let mut exposed = false
+    let mut axis = rank
+    while axis > 0 {
+      axis = axis - 1
+      let coordinate = remaining % current_grid[axis]
+      remaining = remaining / current_grid[axis]
+      coordinates[axis] = coordinate
+      let offset = coordinate * layout.chunk_dimensions[axis].to_int64()
+      offsets[axis] = offset.reinterpret_as_uint64()
+      let width = layout.chunk_dimensions[axis].to_int64()
+      if offset >= old_dimensions[axis].reinterpret_as_int64() {
+        wholly_new = true
+        exposed = true
+      } else if offset + width > old_dimensions[axis].reinterpret_as_int64() {
+        exposed = true
+      }
+    }
+    if !exposed {
+      continue
+    }
+    let mut stored_index = 0L
+    for dimension in 0..<rank {
+      stored_index = stored_index * maximum_grid[dimension] +
+        coordinates[dimension]
+    }
+    let address = layout.data_address +
+      (stored_index * chunk_size.to_int64()).reinterpret_as_uint64()
+    let position = start + stored_index.to_int() * chunk_size
+    let chunk = if wholly_new {
+      fill_chunk.copy()
+    } else {
+      let existing = self.space_read(address, chunk_size).to_fixedarray()
+      for element in 0..<chunk_elements.to_int() {
+        let mut remaining = element.to_int64()
+        let mut outside = false
+        let mut axis = rank
+        while axis > 0 {
+          axis = axis - 1
+          let coordinate = remaining % layout.chunk_dimensions[axis].to_int64()
+          remaining = remaining / layout.chunk_dimensions[axis].to_int64()
+          let global = offsets[axis].reinterpret_as_int64() + coordinate
+          if global >= old_dimensions[axis].reinterpret_as_int64() {
+            outside = true
+          }
+        }
+        if outside {
+          let element_start = element * metadata.datatype.size
+          for byte_index in 0..<metadata.datatype.size {
+            existing[element_start + byte_index] = fill[byte_index]
+          }
+        }
+      }
+      existing
+    }
+    output.blit_from_bytes(position, Bytes::from_array(chunk), 0, chunk_size)
+    changed = true
+  }
+  if changed {
+    output.unsafe_reinterpret_as_bytes()
+  } else {
+    self.bytes
+  }
+}
+
+///|
 /// Changes the shape of an existing resizable chunked dataset and returns a
 /// new byte image.
 ///
@@ -67,10 +277,12 @@ fn encode_resized_dataspace(
 /// Index metadata remains allocated. Mixed growth/shrink retains only the
 /// intersection of the old and new extents.
 ///
-/// Only bytes-backed files and chunked datasets with a single-chunk,
+/// Only bytes-backed files and chunked datasets with a single-chunk, implicit,
 /// fixed-array, extensible-array, version-2 B-tree or legacy version-1 B-tree
 /// index are supported. Each new dimension must not exceed the dataspace
-/// maximum. Implicit indexes, compact, contiguous, external, virtual and scalar
+/// maximum. Implicit indexes retain their maximum-grid dense span, sanitize
+/// discarded values and fill newly exposed elements during growth; no implicit
+/// chunk bytes are reclaimed. Compact, contiguous, external, virtual and scalar
 /// or null dataspaces are rejected.
 pub fn Hdf5File::resize_dataset(
   self : Hdf5File,
@@ -112,7 +324,7 @@ fn Hdf5File::resize_dataset_impl(
   let resizable = match metadata.layout.chunk_index {
     ExtensibleArray(_) | BTreeV2(_) | BTreeV1 | FixedArray(_) | Single(_, _) =>
       true
-    Implicit => false
+    Implicit => true
   }
   guard resizable else {
     raise UnsupportedFeature("dataset chunk index does not support resizing")
@@ -140,9 +352,12 @@ fn Hdf5File::resize_dataset_impl(
       return file.resize_dataset_impl(path, dimensions, false)
     }
   }
-  let (prepared, reclaimed) = self.prepare_shrunk_storage(
-    node, header, metadata, dimensions,
-  )
+  let grown = self.initialize_implicit_growth(header, metadata, dimensions)
+  let (prepared, reclaimed) = if grown == self.bytes {
+    self.prepare_shrunk_storage(node, header, metadata, dimensions)
+  } else {
+    (grown, None)
+  }
   if prepared != self.bytes {
     let file = Hdf5File::parse(prepared)
     let updated = file.object_header_at(node.address)
@@ -248,7 +463,7 @@ pub fn Hdf5File::append_dataset(
   let resizable = match metadata.layout.chunk_index {
     ExtensibleArray(_) | BTreeV2(_) | BTreeV1 | FixedArray(_) | Single(_, _) =>
       true
-    Implicit => false
+    Implicit => true
   }
   guard resizable else {
     raise UnsupportedFeature("dataset chunk index does not support resizing")

@@ -61,6 +61,22 @@ def generate() -> None:
             (2, 2),
             -4,
         )
+        add_implicit(
+            implicit,
+            "extendible",
+            (4, 6),
+            (8, 12),
+            (2, 3),
+            -4,
+        )
+        add_implicit(
+            implicit,
+            "empty",
+            (0, 4),
+            (8, 12),
+            (2, 3),
+            -4,
+        )
         handle.create_dataset("keep", data=np.arange(16, dtype="<i4"))
         del handle["filler"]
     with h5py.File(DESTINATION, "r") as handle:
@@ -73,6 +89,11 @@ def generate() -> None:
             handle["implicit/live"][:],
             np.arange(24, dtype="<i4").reshape(4, 6),
         )
+        np.testing.assert_array_equal(
+            handle["implicit/extendible"][:],
+            np.arange(24, dtype="<i4").reshape(4, 6),
+        )
+        assert handle["implicit/empty"].shape == (0, 4)
         np.testing.assert_array_equal(handle["keep"][:], np.arange(16))
     print(f"Generated {DESTINATION}")
 

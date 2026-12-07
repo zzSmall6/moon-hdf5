@@ -274,8 +274,9 @@ any original region. It copies stored bytes unchanged, rewrites explicit index
 addresses and recomputes all affected metadata checksums, including unfiltered
 v2 B-tree nodes. Sparse fill slots, filter masks and heap references are retained.
 The operation fails without returning an edited image when an existing reserve
-is too small. Implicit indexes are rejected because their addresses are derived
-rather than stored.
+is too small. An implicit index is treated as one maximum-grid dense span;
+the span moves intact and the single layout base address is rewritten, so the
+derived chunk addresses remain valid. Filtered implicit indexes are rejected.
 
 Chunk patches use a transaction-local raw-space state. Missing chunks and
 growing filtered chunks allocate from the original free sections or append
@@ -296,6 +297,17 @@ or virtual datasets, and filtered implicit indexes are also excluded
 conservatively. Other reachable dataset payloads, including the maximum-grid
 arrays of live implicit indexes, are checked for overlapping raw regions.
 Deleting a link alone or a group does not reclaim payloads.
+
+Implicit chunk indexes resize within their bounded maximum dimensions without
+reallocating the reserved maximum-grid span. Shrinking fills discarded elements
+in every affected current chunk, including fully excluded chunks, so later
+growth cannot expose stale values. Growth fills newly exposed elements and
+partial boundary regions with the effective fill value before rewriting the
+dataspace. Growth from an undefined zero-extent address appends the complete
+maximum-grid span, fills the newly active slots and rewrites the layout base
+address. Appends use the same growth path and then patch the trailing block.
+An existing fixed dense span is retained, so implicit resize does not return
+raw bytes to the free-space manager.
 
 Shrinking v1/v2 B-tree datasets uses the same conservative eligibility checks
 for raw-space reclamation. The index is rebuilt without fully removed chunks,

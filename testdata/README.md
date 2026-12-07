@@ -92,6 +92,7 @@ Independent verifiers run with the HDF5 1.14.6 environment:
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_chunk_space_patch.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_deletion_space.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_implicit_deletion_space.py
+/tmp/moon-hdf5-h5py/bin/python scripts/verify_implicit_lifecycle.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_shrink_space.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_shrink_array.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_partial_shrink.py
@@ -129,7 +130,7 @@ verifies the committed files.
 | `external_storage*.h5`, `external_storage_*.bin` | Multi-file/offset/unaligned raw-data slots and 4-byte-address storage |
 | `vlen_fills.h5` | Default/custom variable-length string fills from producer files |
 | `free_space_*.h5` | Persistent aggregate/paged managers, paged contiguous and chunked relocation/patch/deletion, transient policies, 4-byte addresses, user blocks and a file with no raw-data manager |
-| `implicit_space.h5` | Early-allocated implicit chunk indexes, maximum-grid dense arrays, live neighbours and persisted free space |
+| `implicit_space.h5` | Early-allocated fixed, extendible and zero-extent implicit chunk indexes, maximum-grid dense spans, live neighbours and persisted free space |
 | `hard_links.h5` | Named hard-link aliases and ancestor-cycle traversal |
 | `symbol_table.h5`, `symbol_table_32.h5` | Empty/compact/dense symbol-table groups, hard/soft links, nested groups and 8/8 plus mixed 4-byte-address/8-byte-length layouts |
 | `netcdf4_1_7_5.h5` | netCDF group, dimension, chunk, filter, UTF-8 and reference-attribute structures |

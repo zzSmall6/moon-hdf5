@@ -231,18 +231,29 @@ test "uncompressed multi-level v2 chunk trees retain valid node checksums" {
 }
 
 ///|
-test "chunk relocation rejects implicit indexes and unsupported space strategies" {
+test "chunk relocation moves implicit dense spans and rejects unsupported space strategies" {
   let implicit = Hdf5File::parse(
-    @fs.read_file_to_bytes("testdata/layout_v4.h5"),
+    @fs.read_file_to_bytes("testdata/implicit_space.h5"),
   )
-  assert_true(
-    try {
-      implicit.relocate_dataset_storage("/implicit/edge") |> ignore
-      false
-    } catch {
-      UnsupportedFeature(message) => message.contains("explicit-index")
-      _ => false
-    },
+  let before = implicit.read_dataset_metadata("/implicit/extendible").layout
+  let free = allocation_free_total(implicit)
+  let moved = Hdf5File::parse(
+    implicit.relocate_dataset_storage("/implicit/extendible"),
+  )
+  let after = moved.read_dataset_metadata("/implicit/extendible").layout
+  assert_true(before.chunk_index is Implicit && after.chunk_index is Implicit)
+  assert_true(before.data_address != after.data_address)
+  assert_eq(after.data_address % 8UL, 0UL)
+  assert_eq(allocation_free_total(moved), free)
+  assert_eq(integer_values(moved.read_dataset("/implicit/extendible")), [
+    0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L, 17L,
+    18L, 19L, 20L, 21L, 22L, 23L,
+  ])
+  assert_eq(
+    allocation_free_total(
+      Hdf5File::parse(moved.relocate_dataset_storage("/implicit/extendible")),
+    ),
+    free,
   )
   let writer = Hdf5Writer::new()
   writer.add_chunked_dataset("/chunks", [4UL], [2U], Int32Values([1, 2, 3, 4]))

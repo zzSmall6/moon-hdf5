@@ -119,6 +119,14 @@ fn main {
         [200000UL]
       } else if args[4] == "swizzled-small" {
         [4UL, 2UL]
+      } else if args[4] == "implicit-small" {
+        [3UL, 4UL]
+      } else if args[4] == "implicit-full" {
+        [4UL, 6UL]
+      } else if args[4] == "implicit-append" {
+        [6UL, 9UL]
+      } else if args[4] == "implicit-zero-grow" {
+        [2UL, 3UL]
       } else {
         [4UL, 4UL]
       }
@@ -141,6 +149,16 @@ fn main {
         "/data",
         [2UL, 4UL],
         Int32Values([100, 101, 102, 103, 104, 105, 106, 107]),
+      )
+      @fs.write_bytes_to_file(args[3], appended)
+      return
+    }
+    if args.length() == 4 && args[1] == "append-implicit" {
+      let file = @lib.Hdf5File::parse(@fs.read_file_to_bytes(args[2]))
+      let appended = file.append_dataset(
+        "/implicit/extendible",
+        [2UL, 3UL],
+        Int32Values([100, 101, 102, 103, 104, 105]),
       )
       @fs.write_bytes_to_file(args[3], appended)
       return

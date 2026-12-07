@@ -198,6 +198,76 @@ test "existing files append values at the trailing corner" {
 }
 
 ///|
+test "implicit chunk indexes resize and regrow with sanitized fill values" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/implicit_space.h5"),
+  )
+  let free = allocation_free_total(original)
+  let metadata = original.read_dataset_metadata("/implicit/extendible")
+  assert_true(metadata.layout.chunk_index is Implicit)
+  assert_eq(metadata.dataspace.maximum_dimensions, [8UL, 12UL])
+  let shrunk = Hdf5File::parse(
+    original.resize_dataset("/implicit/extendible", [3UL, 4UL]),
+  )
+  assert_eq(allocation_free_total(shrunk), free)
+  assert_eq(integer_values(shrunk.read_dataset("/implicit/extendible")), [
+    0L, 1L, 2L, 3L, 6L, 7L, 8L, 9L, 12L, 13L, 14L, 15L,
+  ])
+  let regrown = Hdf5File::parse(
+    shrunk.resize_dataset("/implicit/extendible", [4UL, 6UL]),
+  )
+  assert_eq(allocation_free_total(regrown), free)
+  assert_eq(integer_values(regrown.read_dataset("/implicit/extendible")), [
+    0L, 1L, 2L, 3L, -4L, -4L, 6L, 7L, 8L, 9L, -4L, -4L, 12L, 13L, 14L, 15L, -4L,
+    -4L, -4L, -4L, -4L, -4L, -4L, -4L,
+  ])
+  assert_eq(allocation_free_total(regrown), free)
+}
+
+///|
+test "implicit chunk indexes append within their maximum grid and fill gaps" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/implicit_space.h5"),
+  )
+  let free = allocation_free_total(original)
+  let appended = Hdf5File::parse(
+    original.append_dataset(
+      "/implicit/extendible",
+      [2UL, 3UL],
+      Int32Values([100, 101, 102, 103, 104, 105]),
+    ),
+  )
+  assert_eq(allocation_free_total(appended), free)
+  let dataset = appended.read_dataset("/implicit/extendible")
+  assert_eq(dataset.dataspace.dimensions, [6UL, 9UL])
+  assert_eq(integer_values(dataset), [
+    0L, 1L, 2L, 3L, 4L, 5L, -4L, -4L, -4L, 6L, 7L, 8L, 9L, 10L, 11L, -4L, -4L, -4L,
+    12L, 13L, 14L, 15L, 16L, 17L, -4L, -4L, -4L, 18L, 19L, 20L, 21L, 22L, 23L, -4L,
+    -4L, -4L, -4L, -4L, -4L, -4L, -4L, -4L, 100L, 101L, 102L, -4L, -4L, -4L, -4L,
+    -4L, -4L, 103L, 104L, 105L,
+  ])
+}
+
+///|
+test "implicit zero extents allocate maximum-grid storage on growth" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/implicit_space.h5"),
+  )
+  let metadata = original.read_dataset_metadata("/implicit/empty")
+  assert_true(metadata.layout.chunk_index is Implicit)
+  assert_eq(metadata.dataspace.dimensions, [0UL, 4UL])
+  assert_eq(metadata.dataspace.maximum_dimensions, [8UL, 12UL])
+  let free = allocation_free_total(original)
+  let grown = Hdf5File::parse(
+    original.resize_dataset("/implicit/empty", [2UL, 3UL]),
+  )
+  assert_eq(allocation_free_total(grown), free)
+  let dataset = grown.read_dataset("/implicit/empty")
+  assert_eq(dataset.dataspace.dimensions, [2UL, 3UL])
+  assert_eq(integer_values(dataset), [-4L, -4L, -4L, -4L, -4L, -4L])
+}
+
+///|
 test "existing files append variable-length values" {
   let writer = Hdf5Writer::new()
   writer.add_extensible_dataset(

@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 601 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 605 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -265,8 +265,8 @@ Dataset deletion now reclaims the complete dense maximum-grid array backing an
 unfiltered, early-allocated implicit chunk index. Filter pipelines remain
 excluded because their stored slot sizes are not represented by the implicit
 address-only index. Live implicit datasets participate in overlap validation
-using the same maximum-grid calculation, while implicit relocation and resize
-remain explicit limitations.
+using the same maximum-grid calculation. This stage left implicit relocation
+and resize as explicit limitations.
 
 One regression extends the suite from 600 to 601 tests per target.
 `verify_implicit_deletion_space.py` deletes a fixture dataset with nine chunk
@@ -274,6 +274,26 @@ slots, checks the exact 216-byte free-space increase and HDF5 free sections,
 preserves a live implicit neighbour and a contiguous dataset, then reopens the
 output and creates another 216-byte dataset with HDF5 1.14.6. The registry
 remains at 0.4.4; no publication accompanies this work.
+
+## Post-release implicit-index lifecycle
+
+Implicit indexes now support the complete implemented lifecycle for
+unfiltered, early-allocated dense spans. Relocation moves the maximum-grid span
+intact and rewrites the single layout base address. Resize keeps the reserved
+span, sanitizes values outside a shrunken extent in every affected current
+chunk, and fills newly exposed elements during growth. Append uses the same
+growth initialization before patching the trailing block. HDF5 continues to
+read the result as an implicit-index dataset.
+
+Four regressions extend the suite from 601 to 605 tests per target. They cover
+deleting an extendible implicit span with a current extent smaller than its
+maximum, repeated relocation with unchanged free-space totals, shrink/regrow
+fill semantics, append with partially filled new regions, and maximum-grid span
+allocation when growth starts from a zero extent.
+`verify_implicit_lifecycle.py` independently checks HDF5's implicit chunk-index
+type, exact free-space accounting, relocation, shape changes, fill values,
+continued dataset creation and live-neighbour preservation with HDF5 1.14.6.
+The registry remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

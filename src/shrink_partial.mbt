@@ -22,7 +22,8 @@ fn Hdf5File::sanitize_partial_shrink(
   let heap_shrink = shrink_supported_heap(metadata.datatype)
   let sequence_shrink = metadata.datatype.class == 9 &&
     !metadata.datatype.vlen_is_string
-  if !partial && !sequence_shrink {
+  let implicit_shrink = metadata.layout.chunk_index is Implicit
+  if !partial && !sequence_shrink && !implicit_shrink {
     return self.bytes
   }
   let filters = match header.first(msg_filter_pipeline) {
@@ -96,7 +97,11 @@ fn Hdf5File::sanitize_partial_shrink(
         boundary = true
       }
     }
-    if outside || (!boundary && !sequence_shrink) {
+    if outside {
+      if !implicit_shrink {
+        continue
+      }
+    } else if !boundary && !sequence_shrink {
       continue
     }
     let chunk = read_filtered_chunk(
