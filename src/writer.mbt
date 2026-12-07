@@ -595,6 +595,7 @@ priv struct WritableAttribute {
   object_path : String
   name : String
   dimensions : Array[UInt64]
+  dataspace_kind : DataspaceKind
   values : Hdf5WriteValues
   creation_order : UInt64
 }
@@ -3890,12 +3891,12 @@ pub fn Hdf5Writer::write_dataset_slab(
 }
 
 ///|
-/// Adds an inline attribute to an existing group or dataset.
-pub fn Hdf5Writer::add_attribute(
+fn Hdf5Writer::add_attribute_with_dataspace(
   self : Hdf5Writer,
   object_path : String,
   name : String,
   dimensions : Array[UInt64],
+  dataspace_kind : DataspaceKind,
   values : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
   let normalized = canonical_writer_path(object_path)
@@ -3917,15 +3918,73 @@ pub fn Hdf5Writer::add_attribute(
     is None else {
     raise InvalidArgument("attribute name already exists")
   }
-  validate_write_values(dimensions, values)
+  match dataspace_kind {
+    Null => {
+      guard dimensions.length() == 0 && writer_value_count(values) == 0 else {
+        raise InvalidArgument("null attribute values must be empty")
+      }
+      match values {
+        StructuredValues(datatype, _) => validate_writer_datatype(datatype, 0)
+        _ => raise InvalidArgument("null attribute values require a datatype")
+      }
+    }
+    _ => validate_write_values(dimensions, values)
+  }
   let creation_order = self.object_attributes(normalized).length().to_uint64()
   self.attributes.push({
     object_path: normalized,
     name,
     dimensions: dimensions.copy(),
+    dataspace_kind,
     values: copy_write_values(values),
     creation_order,
   })
+}
+
+///|
+/// Adds an inline attribute to an existing group, dataset or committed type.
+///
+/// Empty dimensions denote a scalar dataspace. Use `add_null_attribute` for a
+/// null dataspace, whose shape is distinct from both scalar and empty simple
+/// dataspaces.
+pub fn Hdf5Writer::add_attribute(
+  self : Hdf5Writer,
+  object_path : String,
+  name : String,
+  dimensions : Array[UInt64],
+  values : Hdf5WriteValues,
+) -> Unit raise Hdf5Error {
+  self.add_attribute_with_dataspace(
+    object_path,
+    name,
+    dimensions,
+    if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
+    values,
+  )
+}
+
+///|
+/// Adds an inline attribute with an HDF5 null dataspace and no elements.
+///
+/// The datatype remains addressable while the attribute has no shape or
+/// payload. HDF5 reports it as `h5py.Empty` when opened from Python.
+pub fn Hdf5Writer::add_null_attribute(
+  self : Hdf5Writer,
+  object_path : String,
+  name : String,
+  datatype : Datatype,
+) -> Unit raise Hdf5Error {
+  self.add_attribute_with_dataspace(
+    object_path,
+    name,
+    [],
+    Null,
+    StructuredValues(datatype, []),
+  )
 }
 
 ///|
@@ -8338,7 +8397,10 @@ fn Hdf5Writer::encode_attribute(
 ) -> Bytes raise Hdf5Error {
   let encoded = encode_write_values(attribute.values, heap~, objects~)
   let name = @utf8.encode(attribute.name)
-  let dataspace = encode_dataspace(attribute.dimensions)
+  let dataspace = match attribute.dataspace_kind {
+    Null => encode_null_dataspace()
+    _ => encode_dataspace(attribute.dimensions)
+  }
   let (datatype, flags) = match
     self.committed_datatype_address(encoded.datatype, objects) {
     Some(address) => (encode_writer_committed_message(address), b'\x01')

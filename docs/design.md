@@ -150,7 +150,11 @@ while the v3 superblock records the base and an absolute EOF.
 Datasets normally use scalar or simple dataspaces. `add_null_dataset` emits an
 HDF5 null dataspace with no elements or raw-data address while retaining the
 datatype and attributes. HDF5 reports the result as an empty dataset, and its
-layout remains immutable.
+layout remains immutable. `add_null_attribute` and the file editor's
+`add_null_attribute` apply the same representation to attributes, keeping null
+distinct from scalar and zero-sized simple dataspaces. Null attributes retain
+their datatype and can be renamed or deleted, but their values cannot be
+patched.
 
 New objects include groups, contiguous, compact, chunked, external and virtual
 datasets, committed datatypes, attributes and links. Compact payloads are

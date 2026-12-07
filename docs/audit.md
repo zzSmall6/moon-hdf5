@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 594 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 596 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -213,11 +213,16 @@ stored bytes. Primitive, compound and variable-length string datatypes, scalar
 and empty-simple neighbours, root/duplicate/invalid-datatype failures, HDF5
 continued writes and MoonBit rereads are covered.
 
-Two regressions extend the suite to 594 tests per target.
+`Hdf5Writer::add_null_attribute` and `Hdf5File::add_null_attribute` use the
+same dataspace representation for attributes. Primitive, compound and
+variable-length datatypes are covered on groups and datasets; scalar and empty
+simple attributes remain distinct; file-editor rename and delete preserve the
+null dataspace; patch attempts are rejected. Four null-dataspace regressions
+extend the suite from 592 to 596 tests per target.
 `verify_null_dataset_output.py` checks `h5py.Empty` shapes and dtypes, zero
-storage, null-dataset attributes, scalar/empty distinctions, continued HDF5
-dataset creation, reopen and MoonBit reads. The registry remains at 0.4.4; no
-publication accompanies this work.
+storage, null dataset and attribute dtypes, scalar/empty distinctions, HDF5
+continued dataset creation, reopen and MoonBit reads. The registry remains at
+0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 
@@ -226,8 +231,8 @@ not expect shrink/regrow to recover old chunk contents. Variable-length,
 nested variable-length and documented reference shrinking is supported with
 recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
-preserved; `set_file_space_reserve`, `set_file_space_page_size` and
-`add_null_dataset` are additive writer APIs.
+preserved; `set_file_space_reserve`, `set_file_space_page_size`,
+`add_null_dataset` and `add_null_attribute` are additive APIs.
 
 SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
 allocator, whole-file compaction and general heap/index garbage collection

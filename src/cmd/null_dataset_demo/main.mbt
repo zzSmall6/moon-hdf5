@@ -14,15 +14,43 @@ fn main {
     writer.add_null_dataset("/empty_i32", @lib.Datatype::write_integer(true, 4))
     writer.add_null_dataset("/empty_vlen", @lib.Datatype::write_vlen_string())
     writer.add_null_dataset("/empty_compound", compound)
+    writer.add_null_attribute(
+      "/",
+      "root_meta",
+      @lib.Datatype::write_integer(true, 4),
+    )
+    writer.add_null_attribute(
+      "/empty_i32",
+      "null_i32",
+      @lib.Datatype::write_integer(true, 4),
+    )
+    writer.add_null_attribute(
+      "/empty_i32",
+      "null_vlen",
+      @lib.Datatype::write_vlen_string(),
+    )
+    writer.add_null_attribute("/empty_i32", "null_compound", compound)
     writer.add_attribute(
       "/empty_i32",
       "unit",
       [],
       @lib.FixedStringValues(["items"], 8),
     )
+    writer.add_attribute("/empty_i32", "scalar_note", [], @lib.Int32Values([7]))
+    writer.add_attribute(
+      "/empty_i32",
+      "empty_simple_note",
+      [0UL, 3UL],
+      @lib.Int32Values([]),
+    )
     writer.add_dataset("/empty_simple", [0UL, 3UL], @lib.Int32Values([]))
     writer.add_dataset("/scalar", [], @lib.Int32Values([42]))
-    @fs.write_bytes_to_file(args[1], writer.encode())
+    let edited = @lib.Hdf5File::parse(writer.encode()).add_null_attribute(
+      "/empty_i32",
+      "edited_meta",
+      @lib.Datatype::write_fixed_string(4),
+    )
+    @fs.write_bytes_to_file(args[1], edited)
     0
   } catch {
     error => {

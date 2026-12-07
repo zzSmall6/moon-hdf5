@@ -368,6 +368,7 @@ fn Hdf5File::validate_editable_attribute_reference_target(
       object_path: canonical,
       name,
       dimensions: [],
+      dataspace_kind: Scalar,
       values: Int8Values([]),
       creation_order: 0UL,
     })
@@ -436,16 +437,29 @@ fn Hdf5File::collect_editable_attribute_references(
 fn encode_new_attribute_message(
   name : String,
   dimensions : Array[UInt64],
+  dataspace_kind : DataspaceKind,
   values : Hdf5WriteValues,
   heap : WritableGlobalHeap,
   objects : Array[WritableObject],
   reference_address_size : Int32,
 ) -> Bytes raise Hdf5Error {
-  validate_write_values(
-    dimensions,
-    values,
-    reference_address_size=Some(reference_address_size),
-  )
+  match dataspace_kind {
+    Null => {
+      guard dimensions.length() == 0 && writer_value_count(values) == 0 else {
+        raise InvalidArgument("null attribute values must be empty")
+      }
+      match values {
+        StructuredValues(datatype, _) => validate_writer_datatype(datatype, 0)
+        _ => raise InvalidArgument("null attribute values require a datatype")
+      }
+    }
+    _ =>
+      validate_write_values(
+        dimensions,
+        values,
+        reference_address_size=Some(reference_address_size),
+      )
+  }
   let encoded = encode_write_values(
     values,
     heap~,
@@ -453,7 +467,10 @@ fn encode_new_attribute_message(
     reference_address_size~,
   )
   let encoded_name = @utf8.encode(name)
-  let dataspace = encode_dataspace(dimensions)
+  let dataspace = match dataspace_kind {
+    Null => encode_null_dataspace()
+    _ => encode_dataspace(dimensions)
+  }
   guard encoded_name.length() + 1 <= 65535 &&
     encoded.datatype.length() <= 65535 &&
     dataspace.length() <= 65535 else {
@@ -1222,11 +1239,12 @@ fn Hdf5File::write_rebuilt_attributes(
 /// Fixed-size values and variable-length UTF-8 strings or sequences are
 /// supported. Storage automatically switches between compact and dense forms
 /// at the same threshold used by the writer.
-pub fn Hdf5File::add_attribute(
+fn Hdf5File::add_attribute_with_dataspace(
   self : Hdf5File,
   path : String,
   name : String,
   dimensions : Array[UInt64],
+  dataspace_kind : DataspaceKind,
   values : Hdf5WriteValues,
 ) -> Bytes raise Hdf5Error {
   guard self.source is None else {
@@ -1326,10 +1344,55 @@ pub fn Hdf5File::add_attribute(
     external_references: initial_heap.external_references,
   }
   let data = encode_new_attribute_message(
-    name, dimensions, values, heap, objects, reference_address_size,
+    name, dimensions, dataspace_kind, values, heap, objects, reference_address_size,
   )
   attributes.push({ name, creation_order, flags: b'\x00', data, })
   self.write_rebuilt_attributes(node.address, header, attributes, tail)
+}
+
+///|
+/// Adds a new attribute to an existing group, dataset or committed datatype.
+/// Fixed-size values and variable-length UTF-8 strings or sequences are
+/// supported. Storage automatically switches between compact and dense forms
+/// at the same threshold used by the writer. Empty dimensions denote a scalar
+/// dataspace.
+pub fn Hdf5File::add_attribute(
+  self : Hdf5File,
+  path : String,
+  name : String,
+  dimensions : Array[UInt64],
+  values : Hdf5WriteValues,
+) -> Bytes raise Hdf5Error {
+  self.add_attribute_with_dataspace(
+    path,
+    name,
+    dimensions,
+    if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
+    values,
+  )
+}
+
+///|
+/// Adds a null-dataspace attribute to an existing object and returns the
+/// rebuilt file image. The attribute retains its datatype but has no shape or
+/// payload.
+pub fn Hdf5File::add_null_attribute(
+  self : Hdf5File,
+  path : String,
+  name : String,
+  datatype : Datatype,
+) -> Bytes raise Hdf5Error {
+  self.add_attribute_with_dataspace(
+    path,
+    name,
+    [],
+    Null,
+    StructuredValues(datatype, []),
+  )
 }
 
 ///|

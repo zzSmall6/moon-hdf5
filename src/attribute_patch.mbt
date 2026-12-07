@@ -170,6 +170,9 @@ fn Hdf5File::encode_attribute_patch_payload(
   values : Hdf5WriteValues,
   tail : @buffer.Buffer,
 ) -> Bytes raise Hdf5Error {
+  guard attribute.dataspace.kind != Null else {
+    raise UnsupportedFeature("null dataspace attributes cannot be patched")
+  }
   let datatype = attribute.datatype
   let variable_length = datatype.class == 9
   let legacy_object_reference = patch_legacy_object_reference(
@@ -389,7 +392,8 @@ fn Hdf5File::rebuild_patched_attribute(
 /// file address size;
 /// legacy region-reference slots must be four bytes wider and target existing
 /// datasets with non-null dataspaces. Version-4 region and attribute targets
-/// follow the same dataset and existing-attribute rules. Shared attribute
+/// follow the same dataset and existing-attribute rules. Null-dataspace
+/// attributes are rejected before any output bytes are changed. Shared attribute
 /// messages, filtered fractal-heap records, and tiny dense records are rebuilt
 /// as a local attribute collection; this may change compact/dense storage and
 /// drops metadata-heap filters from the rebuilt collection. Adding, removing or

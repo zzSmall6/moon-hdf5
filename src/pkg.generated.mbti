@@ -334,6 +334,7 @@ pub fn Hdf5File::add_external_dataset_typed(Self, String, String, Array[UInt64],
 pub fn Hdf5File::add_external_link(Self, String, String, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_group(Self, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_hard_link(Self, String, String, String) -> Bytes raise Hdf5Error
+pub fn Hdf5File::add_null_attribute(Self, String, String, Datatype) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_soft_link(Self, String, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_virtual_dataset(Self, String, String, Array[UInt64], Datatype, Array[Hdf5VirtualMapping], fill_value? : DatasetValue, maximum_dimensions? : Array[UInt64?]) -> Bytes raise Hdf5Error
 pub fn Hdf5File::add_virtual_dataset_typed(Self, String, String, Array[UInt64], Datatype, Array[Hdf5VirtualMapping], fill_value? : Hdf5WriteValues, maximum_dimensions? : Array[UInt64?], options? : Hdf5ConversionOptions) -> Bytes raise Hdf5Error
@@ -632,6 +633,7 @@ pub fn Hdf5Writer::add_external_dataset_typed(Self, String, Array[UInt64], Datat
 pub fn Hdf5Writer::add_external_link(Self, String, String, String, String) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_external_source(Self, String, &Hdf5Source) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_group(Self, String) -> Unit raise Hdf5Error
+pub fn Hdf5Writer::add_null_attribute(Self, String, String, Datatype) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_null_dataset(Self, String, Datatype) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_soft_link(Self, String, String, String) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_virtual_dataset(Self, String, Array[UInt64], Datatype, Array[Hdf5VirtualMapping], fill_value? : DatasetValue, maximum_dimensions? : Array[UInt64?]) -> Unit raise Hdf5Error
