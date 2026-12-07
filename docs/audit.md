@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 589 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 592 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -181,8 +181,28 @@ prefer DRAW, carve aligned pages from the large manager, and promote completed
 released pages back. Tests cover HDF5-generated contiguous and chunked paged
 files, raw byte/mask preservation, repeated relocation, patch growth/shrink,
 conservative deletion, total-free-space preservation and HDF5 continued writes.
-The suite is now 589 tests per target. The registry remains at 0.4.4; no
+The suite was then 589 tests per target. The registry remains at 0.4.4; no
 publication accompanies this work.
+
+## Post-release paged file-space output
+
+New writer files can select a persistent paged file-space strategy with
+`set_file_space_page_size`. Page sizes are zero or powers of two from 512 bytes
+through 1 GiB. With a reserve, pages or larger allocations use the generic
+large manager and smaller reserves use DRAW; both reserve starts are page
+aligned and their stored bytes remain zero-filled. A page-size setting without
+a reserve emits the superblock-extension strategy and page size but installs
+no manager, allowing subsequent HDF5 writes to create one. Page settings and
+reserves remain incompatible with shared-message output and are rejected before
+the sink is changed.
+
+Two save/reopen and manager-routing regressions plus one shared-message failure
+regression extend the suite to 592 tests per target.
+`verify_writer_file_space.py` checks DRAW, large, manager-free and user-block
+variants: HDF5 creation-plist strategy/threshold/page size, exact free-space
+totals, page-aligned zero-filled sections, compressed data, continued HDF5
+writes, reopen and MoonBit reads. The registry remains at 0.4.4; no publication
+accompanies this work.
 
 ## Migration and retained boundaries
 
@@ -191,7 +211,8 @@ not expect shrink/regrow to recover old chunk contents. Variable-length,
 nested variable-length and documented reference shrinking is supported with
 recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
-preserved; `set_file_space_reserve` is an additive writer option.
+preserved; `set_file_space_reserve` and `set_file_space_page_size` are additive
+writer options.
 
 SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
 allocator, whole-file compaction and general heap/index garbage collection

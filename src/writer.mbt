@@ -644,6 +644,7 @@ pub struct Hdf5Writer {
   priv mut user_block_size : Int32
   priv mut user_block : Bytes
   priv mut raw_space_reserve : Int32
+  priv mut file_space_page_size : Int32
   priv custom_filters : Array[&Hdf5CustomFilter]
   priv external_sources : Array[Hdf5ExternalSource]
 }
@@ -843,6 +844,7 @@ pub fn Hdf5Writer::new() -> Hdf5Writer {
     user_block_size: 0,
     user_block: b"",
     raw_space_reserve: 0,
+    file_space_page_size: 0,
     custom_filters: [],
     external_sources: [],
   }
@@ -11982,10 +11984,10 @@ pub fn Hdf5Writer::write_to(
   self : Hdf5Writer,
   sink : &Hdf5Sink,
 ) -> Unit raise Hdf5Error {
-  guard self.raw_space_reserve == 0 ||
+  guard (self.raw_space_reserve == 0 && self.file_space_page_size == 0) ||
     !(self.share_attributes || self.share_fills || self.share_filters) else {
     raise UnsupportedFeature(
-      "file-space reserves cannot be combined with shared-message output",
+      "file-space settings cannot be combined with shared-message output",
     )
   }
   sink.set_length(0UL)
@@ -12308,14 +12310,15 @@ pub fn Hdf5Writer::write_to(
       }
     }
   }
-  let extension_address = match self.raw_space_reserve {
-    0 =>
+  let extension_address = match
+    self.raw_space_reserve == 0 && self.file_space_page_size == 0 {
+    true =>
       match layout.shared {
         Some(shared) => shared.extension_address
         None => 0xFFFFFFFFFFFFFFFFUL
       }
-    _ => {
-      let (extension, end) = self.write_reserved_file_space(sink, eof)
+    false => {
+      let (extension, end) = self.write_file_space_extension(sink, eof)
       eof = end
       extension
     }

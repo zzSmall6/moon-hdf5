@@ -61,7 +61,10 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   recursively, so nested variable-length values and reference sequences keep
   independent ownership after partial or aligned shrinking.
   `set_file_space_reserve(bytes)` creates a new persistent raw manager with a
-  zero-filled reserve; shared-message output must be disabled.
+  zero-filled reserve. `set_file_space_page_size(bytes)` selects the persistent
+  paged strategy and routes reserves below one page to DRAW and page-or-larger
+  reserves to the large manager; shared-message output must be disabled with
+  either option.
 
 See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility.md),
 [design](docs/design.md) and [audit](docs/audit.md) for contracts and evidence.
@@ -90,7 +93,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-589 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+592 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

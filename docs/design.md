@@ -239,13 +239,18 @@ allocation. Version-1 allocation boundaries are updated for subsequent HDF5
 writes. Relocation creates a missing DRAW or large manager slot when released
 storage needs recording; ordinary allocation only updates installed managers.
 The file is never shrunk. `set_file_space_reserve` explicitly creates a raw
-manager in new files:
-output appends a zero-filled reserve, FSHD/FSSE metadata and a checksummed
-superblock extension. Allocation addresses remain relative to the user-block
-base. The reserve is optional and zero disables it.
+manager in new files: output appends a zero-filled reserve, FSHD/FSSE metadata
+and a checksummed superblock extension. Allocation addresses remain relative to
+the user-block base. The reserve is optional and zero disables it.
+`set_file_space_page_size` selects the persistent paged strategy and records
+the requested page size. Paged reserves start on a page boundary; reserves
+smaller than one page use the DRAW slot and class, while page-or-larger reserves
+use the generic large slot and class. Paged settings without a reserve emit no
+manager, so HDF5 can create one when it continues writing. Either option
+prevents shared-message output.
 Reserved files also emit group-info messages needed for HDF5 link creation.
 Shared-message settings are rejected before the sink is reset; default output
-without a reserve retains its existing layout.
+without file-space settings retains its existing layout.
 
 Chunk relocation plans destinations for every allocated chunk before returning
 any original region. It copies stored bytes unchanged, rewrites explicit index
@@ -323,8 +328,8 @@ with type-seeded hashes, heap IDs and reference counts. Its minimum sharing
 size is set to UInt32 maximum: HDF5 can maintain existing shared messages,
 but stores newly created messages locally. Continued-write checks create,
 rename and delete links, replace attributes, rewrite data, reopen with HDF5
-and read the resulting file with MoonBit. Shared messages and new-file raw
-reserves remain mutually exclusive.
+and read the resulting file with MoonBit. Shared messages and new-file
+file-space settings remain mutually exclusive.
 
 ## Errors and verification
 

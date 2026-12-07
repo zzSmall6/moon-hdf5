@@ -2,6 +2,38 @@
 fn main {
   let args = @env.args()
   try {
+    if args.length() == 4 && args[1] == "create-file-space" {
+      let writer = @lib.Hdf5Writer::new()
+      if args[2] == "paged-draw" {
+        writer.set_file_space_page_size(65536)
+        writer.set_file_space_reserve(8192)
+      } else if args[2] == "paged-large" {
+        writer.set_file_space_page_size(4096)
+        writer.set_file_space_reserve(16384)
+      } else if args[2] == "paged-settings" {
+        writer.set_file_space_page_size(8192)
+      } else if args[2] == "paged-userblock" {
+        writer.set_file_space_page_size(4096)
+        writer.set_file_space_reserve(8192)
+        writer.set_user_block_content(b"paged-space")
+      } else {
+        abort("unknown file-space mode: " + args[2])
+      }
+      writer.add_dataset(
+        "/values",
+        [8UL],
+        Int32Values([10, 11, 12, 13, 14, 15, 16, 17]),
+      )
+      writer.add_chunked_dataset(
+        "/chunks",
+        [4UL],
+        [2U],
+        Int32Values([1, 2, 3, 4]),
+        filters=[Deflate(4)],
+      )
+      @fs.write_bytes_to_file(args[3], writer.encode())
+      return
+    }
     if args.length() == 4 && args[1] == "create-sequences" {
       let writer = @lib.Hdf5Writer::new()
       if args[2] == "reserve" {
