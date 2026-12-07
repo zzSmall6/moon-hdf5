@@ -8,6 +8,22 @@ fn allocation_free_total(file : Hdf5File) -> UInt64 raise Hdf5Error {
 }
 
 ///|
+fn raw_allocation_free_total(file : Hdf5File) -> UInt64 raise Hdf5Error {
+  let info = file.file_space_info().unwrap()
+  let address = match
+    raw_space_manager_address(info, file.superblock.offset_size) {
+    Some(address) => address
+    None => return 0UL
+  }
+  for manager in file.free_space_managers() {
+    if manager.address == address {
+      return manager.total_space
+    }
+  }
+  0UL
+}
+
+///|
 test "simple free-space allocation splits aligns and selects best fit" {
   let sections = [
     { address: 1UL, size: 100UL, section_type: 0, },
@@ -274,4 +290,43 @@ test "a live dataset overlapping recorded free space is not released" {
       _ => false
     },
   )
+}
+
+///|
+test "contiguous relocation creates a raw manager when none is installed" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_single.h5"),
+  )
+  assert_eq(
+    original.file_space_info().unwrap().manager_addresses[2],
+    undefined_address,
+  )
+  let before = original.read_dataset_metadata("/keep").layout
+  let moved = Hdf5File::parse(original.relocate_dataset_storage("/keep"))
+  let after = moved.read_dataset_metadata("/keep").layout
+  assert_true(after.data_address != before.data_address)
+  assert_eq(after.data_address % 8UL, 0UL)
+  let managers = moved.free_space_managers()
+  let raw_address = moved.file_space_info().unwrap().manager_addresses[2]
+  let mut raw_manager : Hdf5FreeSpaceManager? = None
+  for manager in managers {
+    if manager.address == raw_address {
+      raw_manager = Some(manager)
+    }
+  }
+  let raw_manager = raw_manager.unwrap()
+  assert_eq(raw_manager.total_space, before.data_size)
+  assert_eq(raw_manager.sections.length(), 1)
+  assert_eq(raw_manager.sections[0].address, before.data_address)
+  assert_eq(raw_manager.sections[0].size, before.data_size)
+  match moved.read_dataset("/keep").values {
+    Integers(values) => assert_eq(values, [0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L])
+    _ => abort("expected relocated contiguous integers")
+  }
+  let repeated = Hdf5File::parse(moved.relocate_dataset_storage("/keep"))
+  assert_eq(raw_allocation_free_total(repeated), before.data_size)
+  match repeated.read_dataset("/keep").values {
+    Integers(values) => assert_eq(values, [0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L])
+    _ => abort("expected repeatedly relocated contiguous integers")
+  }
 }

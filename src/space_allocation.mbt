@@ -503,9 +503,12 @@ fn Hdf5File::reuse_contiguous_space(
 ///|
 /// Moves allocated internal contiguous data or explicit-index chunks into
 /// persisted raw-data free sections and returns previous storage to the manager.
+/// When no raw-data manager is installed, payloads are appended at an aligned
+/// tail location and the old storage creates a new manager.
 /// Shapes, values, references, attributes and object addresses are preserved.
 /// Requires a bytes-backed file with a persistent aggregate strategy and a
-/// suitable free section. This does not shrink the file or reclaim old heaps.
+/// suitable free section or no raw-data manager. This does not shrink the file
+/// or reclaim old heaps.
 pub fn Hdf5File::relocate_dataset_storage(
   self : Hdf5File,
   path : String,
@@ -546,23 +549,58 @@ pub fn Hdf5File::relocate_dataset_storage(
   )
   let output = self.bytes.to_fixedarray()
   let tail = @buffer.Buffer::Buffer()
+  let released = {
+    address: metadata.layout.data_address,
+    size: metadata.layout.data_size,
+    section_type: 0,
+  }
   let offset = match
     self.reuse_contiguous_space(
       payload,
       output,
       tail,
-      Some({
-        address: metadata.layout.data_address,
-        size: metadata.layout.data_size,
-        section_type: 0,
-      }),
+      Some(released),
       alignment,
     ) {
     Some(offset) => offset
-    None =>
-      raise UnsupportedFeature(
-        "no suitable persisted aggregate raw-data free section",
+    None => {
+      let info = match self.file_space_info() {
+        Some(info) if info.strategy == FsmAggregate && info.persistent => info
+        _ =>
+          raise UnsupportedFeature(
+            "no suitable persisted aggregate raw-data free section",
+          )
+      }
+      guard raw_space_manager_address(info, self.superblock.offset_size) is None else {
+        raise UnsupportedFeature(
+          "no suitable persisted aggregate raw-data free section",
+        )
+      }
+      let managers = self.free_space_managers()
+      guard !managers.any(manager => {
+        manager.sections.any(section => {
+          released.address < section.address + section.size &&
+          section.address < released.address + released.size
+        })
+      }) else {
+        raise InvalidField("live dataset storage overlaps recorded free space")
+      }
+      let absolute = append_aligned_bytes_to_tail_with_alignment(
+        tail,
+        self.bytes.length(),
+        payload,
+        alignment,
+        "relocate contiguous storage",
       )
+      let sections = space_coalesce(
+        [released],
+        space_manager_maximum_size(self.superblock.length_size),
+      ).filter(section => section.size >= info.threshold)
+      if !sections.is_empty() {
+        self.create_raw_space_manager(sections, output, tail)
+      }
+      absolute
+    }
   }
   patch_little_endian_uint(
     output,

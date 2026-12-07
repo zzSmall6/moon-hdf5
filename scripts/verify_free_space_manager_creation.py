@@ -34,11 +34,17 @@ def free_sections(handle: h5py.File, section_type: int) -> list[tuple[int, int]]
 
 
 def create_source(
-    path: Path, offset_size: int, length_size: int, filtered: bool
-) -> tuple[int, int, int]:
+    path: Path,
+    offset_size: int,
+    length_size: int,
+    filtered: bool,
+    userblock: int,
+) -> tuple[int, int, int, int, int]:
     fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
     fcpl.set_sizes(offset_size, length_size)
     fcpl.set_file_space_strategy(h5py.h5f.FSPACE_STRATEGY_FSM_AGGR, True, 1)
+    if userblock:
+        fcpl.set_userblock(userblock)
     fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
     fapl.set_libver_bounds(h5py.h5f.LIBVER_LATEST, h5py.h5f.LIBVER_LATEST)
     fid = h5py.h5f.create(bytes(path), h5py.h5f.ACC_TRUNC, fcpl=fcpl, fapl=fapl)
@@ -58,9 +64,19 @@ def create_source(
         handle.create_dataset("keep", data=np.arange(8, dtype="<i4"))
     with h5py.File(path, "r") as handle:
         chunk = handle["data"].id.get_chunk_info(0)
+        keep = handle["keep"]
+        chunk_address = chunk.byte_offset - userblock
+        keep_offset = keep.id.get_offset()
+        keep_size = keep.nbytes
         assert free_sections(handle, 3) == []
-        assert all(item[0] != chunk.byte_offset for item in free_sections(handle, 0))
-        return handle.id.get_freespace(), chunk.byte_offset, chunk.size
+        assert all(item[0] != chunk_address for item in free_sections(handle, 0))
+        return (
+            handle.id.get_freespace(),
+            chunk_address,
+            chunk.size,
+            keep_offset - userblock,
+            keep_size,
+        )
 
 
 def run_demo(demo: str, *args: str) -> None:
@@ -76,49 +92,95 @@ def verify() -> None:
         raise SystemExit("free-space manager verification requires HDF5 1.14.6")
     with tempfile.TemporaryDirectory(prefix="moon-hdf5-fsm-") as name:
         directory = Path(name)
-        for offset_size, length_size in ((4, 8), (8, 8)):
-            for filtered in (False, True):
-                stem = f"{offset_size}-{length_size}-{filtered}"
-                source = directory / f"source-{stem}.h5"
-                shrunk = directory / f"shrunk-{stem}.h5"
-                deleted = directory / f"deleted-{stem}.h5"
-                before, chunk_address, chunk_size = create_source(
-                    source, offset_size, length_size, filtered
-                )
+        for offset_size, length_size, filtered, userblock in (
+            (4, 8, False, 0),
+            (4, 8, True, 0),
+            (8, 8, False, 0),
+            (8, 8, True, 0),
+            (8, 8, False, 512),
+            (8, 8, True, 512),
+        ):
+            stem = f"{offset_size}-{length_size}-{filtered}-{userblock}"
+            source = directory / f"source-{stem}.h5"
+            shrunk = directory / f"shrunk-{stem}.h5"
+            deleted = directory / f"deleted-{stem}.h5"
+            chunk_relocated = directory / f"chunk-relocated-{stem}.h5"
+            contiguous_relocated = directory / f"contiguous-relocated-{stem}.h5"
+            before, chunk_address, chunk_size, keep_address, keep_size = create_source(
+                source, offset_size, length_size, filtered, userblock
+            )
 
-                run_demo("resize_demo", str(source), str(shrunk), "/data", "0,4")
-                with h5py.File(shrunk, "r+") as handle:
-                    data = handle["data"]
-                    assert data.shape == (0, 4)
-                    assert data.id.get_num_chunks() == 0
-                    draw = free_sections(handle, 3)
-                    assert draw == [(chunk_address, chunk_size)]
-                    assert free_sections(handle, 0) == sorted(
-                        [(chunk_address, chunk_size)]
-                        + [item for item in free_sections(handle, 1)]
-                    )
-                    assert handle.id.get_freespace() == before + chunk_size
-                    data.resize((4, 4))
-                    np.testing.assert_array_equal(
-                        data[:], np.full((4, 4), -1, dtype="<i4")
-                    )
-                    data[3, 3] = 42
-                with h5py.File(shrunk, "r") as handle:
-                    assert handle["data"][3, 3] == 42
-
-                run_demo(
-                    "free_space_demo",
-                    "delete",
-                    str(source),
-                    "/data",
-                    str(deleted),
+            run_demo("resize_demo", str(source), str(shrunk), "/data", "0,4")
+            with h5py.File(shrunk, "r+") as handle:
+                data = handle["data"]
+                assert data.shape == (0, 4)
+                assert data.id.get_num_chunks() == 0
+                draw = free_sections(handle, 3)
+                assert draw == [(chunk_address, chunk_size)]
+                assert free_sections(handle, 0) == sorted(
+                    [(chunk_address, chunk_size)]
+                    + [item for item in free_sections(handle, 1)]
                 )
-                with h5py.File(deleted, "r") as handle:
-                    assert "data" not in handle
-                    assert free_sections(handle, 3) == [
-                        (chunk_address, chunk_size)
-                    ]
-                    assert handle.id.get_freespace() == before + chunk_size
+                assert handle.id.get_freespace() == before + chunk_size
+                data.resize((4, 4))
+                np.testing.assert_array_equal(
+                    data[:], np.full((4, 4), -1, dtype="<i4")
+                )
+                data[3, 3] = 42
+            with h5py.File(shrunk, "r") as handle:
+                assert handle["data"][3, 3] == 42
+
+            run_demo(
+                "free_space_demo",
+                "delete",
+                str(source),
+                "/data",
+                str(deleted),
+            )
+            with h5py.File(deleted, "r") as handle:
+                assert "data" not in handle
+                assert free_sections(handle, 3) == [(chunk_address, chunk_size)]
+                assert handle.id.get_freespace() == before + chunk_size
+
+            run_demo(
+                "free_space_demo",
+                "relocate",
+                str(source),
+                "/data",
+                str(chunk_relocated),
+            )
+            with h5py.File(chunk_relocated, "r+") as handle:
+                data = handle["data"]
+                assert data.id.get_chunk_info(0).byte_offset - userblock != chunk_address
+                assert free_sections(handle, 3) == [(chunk_address, chunk_size)]
+                assert handle.id.get_freespace() == before + chunk_size
+                np.testing.assert_array_equal(
+                    data[:], np.arange(16, dtype="<i4").reshape(4, 4)
+                )
+                handle.create_dataset("continued", data=np.arange(32, dtype="<i4"))
+            with h5py.File(chunk_relocated, "r") as handle:
+                np.testing.assert_array_equal(
+                    handle["data"][:], np.arange(16, dtype="<i4").reshape(4, 4)
+                )
+                np.testing.assert_array_equal(handle["continued"][:], np.arange(32))
+
+            run_demo(
+                "free_space_demo",
+                "relocate",
+                str(source),
+                "/keep",
+                str(contiguous_relocated),
+            )
+            with h5py.File(contiguous_relocated, "r+") as handle:
+                keep = handle["keep"]
+                assert keep.id.get_offset() - userblock != keep_address
+                assert free_sections(handle, 3) == [(keep_address, keep_size)]
+                assert handle.id.get_freespace() == before + keep_size
+                np.testing.assert_array_equal(keep[:], np.arange(8))
+                handle.create_dataset("continued", data=np.arange(24, dtype="<i4"))
+            with h5py.File(contiguous_relocated, "r") as handle:
+                np.testing.assert_array_equal(handle["keep"][:], np.arange(8))
+                np.testing.assert_array_equal(handle["continued"][:], np.arange(24))
     print("Verified raw free-space manager creation with HDF5 1.14.6")
 
 

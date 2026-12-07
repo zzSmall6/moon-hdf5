@@ -257,3 +257,47 @@ test "chunk relocation rejects implicit indexes and unsupported space strategies
     },
   )
 }
+
+///|
+test "chunk relocation creates a raw manager when none is installed" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_single.h5"),
+  )
+  let info = original.file_space_info().unwrap()
+  assert_true(info.strategy == FsmAggregate && info.persistent)
+  assert_eq(info.manager_addresses[2], undefined_address)
+  let before = relocation_chunk_records(original, "/data")
+  assert_eq(before.length(), 1)
+  let moved = Hdf5File::parse(original.relocate_dataset_storage("/data"))
+  let managers = moved.free_space_managers()
+  let raw_address = moved.file_space_info().unwrap().manager_addresses[2]
+  let mut raw_manager : Hdf5FreeSpaceManager? = None
+  for manager in managers {
+    if manager.address == raw_address {
+      raw_manager = Some(manager)
+    }
+  }
+  let raw_manager = raw_manager.unwrap()
+  assert_eq(raw_manager.total_space, before[0].size)
+  let after = relocation_chunk_records(moved, "/data")
+  assert_eq(after.length(), 1)
+  assert_true(after[0].address != before[0].address)
+  assert_eq(after[0].address % 8UL, 0UL)
+  assert_eq(
+    original.space_read(before[0].address, before[0].size.to_int()),
+    moved.space_read(after[0].address, after[0].size.to_int()),
+  )
+  match moved.read_dataset("/data").values {
+    Integers(values) =>
+      assert_eq(values, [
+        0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L,
+      ])
+    _ => abort("expected relocated integers")
+  }
+  let repeated = Hdf5File::parse(moved.relocate_dataset_storage("/data"))
+  assert_eq(raw_allocation_free_total(repeated), before[0].size)
+  match repeated.read_dataset("/data").values {
+    Integers(values) => assert_eq(values.length(), 16)
+    _ => abort("expected repeatedly relocated integers")
+  }
+}

@@ -44,7 +44,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 583 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 585 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -57,9 +57,9 @@ single-chunk, fixed-array and extensible-array indexes, 4-/8-byte addresses,
 user blocks, compression, sparse/zero extents, partial chunks and
 manager/no-manager files. Append checks cover fixed-array and single-chunk
 trailing-corner growth with 4-/8-byte addresses, filters, endian variants and
-continued HDF5 writes. Raw-space checks also create a missing DRAW manager,
-verify its checksummed sections through `H5Fget_free_sections`, and reopen the
-result with HDF5.
+continued HDF5 writes. Raw-space checks also create a missing DRAW manager for
+shrink, deletion and relocation, verify its checksummed sections through
+`H5Fget_free_sections`, and reopen the result with HDF5.
 Sparse 16 GB logical extents are resized with a 1 GB process address-space
 limit, checking untouched stored bytes, discarded-value fills and HDF5 rewrites.
 Filter-probe regressions check boundary-only decoding, v2 size-field widening
@@ -168,12 +168,14 @@ maximum. `verify_single_chunk_resize.py` checks single-chunk append, partial and
 zero-extent shrinking, regrowth and continued HDF5 writes. Persistent
 file-space handling now resolves the `DRAW` manager slot instead of assuming
 that any persisted manager owns chunk data. When that slot is undefined,
-shrink and deletion append a standard `FSHD`/`FSSE` DRAW manager, update the
-superblock-extension address and allocation boundary, and repair both
-checksums. `verify_free_space_manager_creation.py` covers 4-/8-byte addresses,
-filtered and unfiltered chunks, shrink, deletion, regrowth and HDF5 continued
-writes. Four new MoonBit regressions cover 583 tests per target. The registry
-remains at 0.4.4; no publication accompanies this work.
+shrink, deletion and relocation append a standard `FSHD`/`FSSE` DRAW manager,
+update the superblock-extension address and allocation boundary, and repair both
+checksums. Relocation appends the selected payload or chunks at an aligned tail
+when no manager exists, then registers the previous storage.
+`verify_free_space_manager_creation.py` covers 4-/8-byte addresses, filtered and
+unfiltered chunks, user blocks, shrink, deletion, relocation, regrowth and HDF5
+continued writes. The suite is now 585 tests per target. The registry remains
+at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

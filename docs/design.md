@@ -209,7 +209,9 @@ chunk at the old trailing corner.
 When persistent aggregate file space has no raw-data manager yet, released
 chunk or contiguous storage creates a checksummed `DRAW` `FSHD`/`FSSE` manager
 at an appended aligned location and installs its address in the corresponding
-superblock-extension slot.
+superblock-extension slot. Explicit relocation follows the same path when no
+manager exists, appending the selected payload or chunks before registering
+their previous storage.
 Variable-length and reference heap prefixes are copied verbatim from the prior
 EOF to preserve alignment.
 
@@ -229,11 +231,12 @@ old payload region. Allocation uses aligned best fit, preserves split remnants
 and coalesces adjacent simple sections. FSHD/FSSE counts, sizes and checksums are
 rewritten; serialized images retain their capacity or append when they grow.
 Empty managers clear their section allocation. Version-1 allocation boundaries
-are updated for subsequent HDF5 writes. This does not create managers, handle
-paged allocation or shrink the file. `set_file_space_reserve` explicitly creates
-a raw manager in new files: output appends a zero-filled reserve, FSHD/FSSE
-metadata and a checksummed superblock extension. Allocation addresses remain
-relative to the user-block base. The reserve is optional and zero disables it.
+are updated for subsequent HDF5 writes. Relocation creates a manager when its
+slot is undefined; ordinary reuse and paged allocation do not. The file is never
+shrunk. `set_file_space_reserve` explicitly creates a raw manager in new files:
+output appends a zero-filled reserve, FSHD/FSSE metadata and a checksummed
+superblock extension. Allocation addresses remain relative to the user-block
+base. The reserve is optional and zero disables it.
 Reserved files also emit group-info messages needed for HDF5 link creation.
 Shared-message settings are rejected before the sink is reset; default output
 without a reserve retains its existing layout.
@@ -242,9 +245,9 @@ Chunk relocation plans destinations for every allocated chunk before returning
 any original region. It copies stored bytes unchanged, rewrites explicit index
 addresses and recomputes all affected metadata checksums, including unfiltered
 v2 B-tree nodes. Sparse fill slots, filter masks and heap references are retained.
-The operation fails without returning an edited image when the reserve is too
-small. Implicit indexes are rejected because their addresses are derived rather
-than stored.
+The operation fails without returning an edited image when an existing reserve
+is too small. Implicit indexes are rejected because their addresses are derived
+rather than stored.
 
 Chunk patches use a transaction-local raw-space state. Missing chunks and
 growing filtered chunks allocate from the original free sections or append

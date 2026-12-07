@@ -47,6 +47,8 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   persisted sections. Contiguous allocation and `relocate_dataset_storage`
   reuse persistent aggregate raw-data space; explicit relocation supports
   contiguous data and chunks with explicit indexes, preserving stored bytes.
+  When no raw-data manager exists, relocation appends aligned payloads and
+  installs a manager for the previous storage.
   Chunk patches reuse free regions and return replaced bytes or shrink tails.
   Object deletion reclaims eligible fixed-width dataset payloads conservatively;
   reference-bearing files and vlen data retain storage.
@@ -86,7 +88,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-583 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+585 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

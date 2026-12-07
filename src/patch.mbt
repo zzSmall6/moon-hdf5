@@ -971,6 +971,16 @@ fn next_aligned_tail_start(
   tail_length : Int32,
   purpose : String,
 ) -> UInt64 raise Hdf5Error {
+  next_aligned_tail_start_with_alignment(file_length, tail_length, 8UL, purpose)
+}
+
+///|
+fn next_aligned_tail_start_with_alignment(
+  file_length : Int32,
+  tail_length : Int32,
+  alignment : UInt64,
+  purpose : String,
+) -> UInt64 raise Hdf5Error {
   guard file_length >= 0 && file_length.to_int64() <= 0x7FFFFFFFL - 7L else {
     raise UnsupportedFeature("file is too large to " + purpose)
   }
@@ -978,11 +988,18 @@ fn next_aligned_tail_start(
     tail_length.to_int64() <= 0x7FFFFFFFL - file_length.to_int64() else {
     raise UnsupportedFeature("file is too large to " + purpose)
   }
+  guard alignment > 0UL && (alignment & (alignment - 1UL)) == 0UL else {
+    raise InvalidArgument("tail alignment must be a positive power of two")
+  }
   let unpadded = file_length + tail_length
   guard unpadded.to_int64() <= 0x7FFFFFFFL - 7L else {
     raise UnsupportedFeature("file is too large to " + purpose)
   }
-  ((unpadded + 7) / 8 * 8).to_uint64()
+  let start = (unpadded.to_uint64() + alignment - 1UL) & (0UL - alignment)
+  guard start <= 0x7FFFFFFFUL else {
+    raise UnsupportedFeature("file is too large to " + purpose)
+  }
+  start
 }
 
 ///|
@@ -992,7 +1009,25 @@ fn append_aligned_bytes_to_tail(
   encoded : Bytes,
   purpose : String,
 ) -> UInt64 raise Hdf5Error {
-  let start = next_aligned_tail_start(file_length, tail.length(), purpose)
+  append_aligned_bytes_to_tail_with_alignment(
+    tail, file_length, encoded, 8UL, purpose,
+  )
+}
+
+///|
+fn append_aligned_bytes_to_tail_with_alignment(
+  tail : @buffer.Buffer,
+  file_length : Int32,
+  encoded : Bytes,
+  alignment : UInt64,
+  purpose : String,
+) -> UInt64 raise Hdf5Error {
+  let start = next_aligned_tail_start_with_alignment(
+    file_length,
+    tail.length(),
+    alignment,
+    purpose,
+  )
   let unpadded = file_length + tail.length()
   guard encoded.length().to_int64() <=
     0x7FFFFFFFL - start.reinterpret_as_int64() else {
