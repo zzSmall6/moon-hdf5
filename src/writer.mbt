@@ -608,6 +608,13 @@ priv struct WritableSoftLink {
 }
 
 ///|
+priv struct WritableHardLink {
+  parent_path : String
+  name : String
+  target_path : String
+}
+
+///|
 priv struct WritableExternalLink {
   parent_path : String
   name : String
@@ -632,10 +639,12 @@ pub struct Hdf5Writer {
   priv datasets : Array[WritableDataset]
   priv committed_datatypes : Array[WritableCommittedDatatype]
   priv attributes : Array[WritableAttribute]
+  priv hard_links : Array[WritableHardLink]
   priv soft_links : Array[WritableSoftLink]
   priv external_links : Array[WritableExternalLink]
   priv link_orders : Array[WritableLinkOrder]
   priv link_order_counters : Array[WritableLinkOrderCounter]
+  priv hard_link_indices : @hashmap.HashMap[String, Int32]
   priv soft_link_indices : @hashmap.HashMap[String, Int32]
   priv external_link_indices : @hashmap.HashMap[String, Int32]
   priv link_order_indices : @hashmap.HashMap[String, Int32]
@@ -832,10 +841,12 @@ pub fn Hdf5Writer::new() -> Hdf5Writer {
     datasets: [],
     committed_datatypes: [],
     attributes: [],
+    hard_links: [],
     soft_links: [],
     external_links: [],
     link_orders: [],
     link_order_counters: [],
+    hard_link_indices: @hashmap.HashMap([]),
     soft_link_indices: @hashmap.HashMap([]),
     external_link_indices: @hashmap.HashMap([]),
     link_order_indices: @hashmap.HashMap([]),
@@ -1944,6 +1955,11 @@ fn writer_soft_link_path(parent_path : String, name : String) -> String {
 }
 
 ///|
+fn Hdf5Writer::has_hard_link(self : Hdf5Writer, path : String) -> Bool {
+  self.hard_link_indices.contains(path)
+}
+
+///|
 fn Hdf5Writer::has_soft_link(self : Hdf5Writer, path : String) -> Bool {
   self.soft_link_indices.contains(path)
 }
@@ -1956,8 +1972,24 @@ fn Hdf5Writer::has_external_link(self : Hdf5Writer, path : String) -> Bool {
 ///|
 fn Hdf5Writer::has_entry(self : Hdf5Writer, path : String) -> Bool {
   self.has_object(path) ||
+  self.has_hard_link(path) ||
   self.has_soft_link(path) ||
   self.has_external_link(path)
+}
+
+///|
+fn Hdf5Writer::resolve_object_path(
+  self : Hdf5Writer,
+  path : String,
+) -> String raise Hdf5Error {
+  let normalized = canonical_writer_path(path)
+  if self.has_object(normalized) {
+    return normalized
+  }
+  match self.hard_link_indices.get(normalized) {
+    Some(index) => self.hard_links[index].target_path
+    None => raise InvalidArgument("writer object does not exist: " + normalized)
+  }
 }
 
 ///|
@@ -2089,6 +2121,9 @@ fn Hdf5Writer::ensure_groups(
       is None else {
       raise InvalidArgument("writer path conflicts with a committed datatype")
     }
+    guard !self.has_hard_link(current) else {
+      raise InvalidArgument("writer path conflicts with a hard link")
+    }
     guard !self.has_soft_link(current) else {
       raise InvalidArgument("writer path conflicts with a soft link")
     }
@@ -2133,6 +2168,36 @@ pub fn Hdf5Writer::add_committed_datatype(
   self.ensure_groups(writer_parent_path(normalized))
   self.record_link(normalized)
   self.committed_datatypes.push({ path: normalized, datatype, data, })
+}
+
+///|
+/// Adds a hard link at `parent_path`/`name` to an existing object.
+///
+/// `target_path` may name the object's canonical creation path or another hard
+/// link. The parent must be an existing canonical group path; hard-link paths
+/// are aliases and cannot themselves be used as parents while building.
+pub fn Hdf5Writer::add_hard_link(
+  self : Hdf5Writer,
+  parent_path : String,
+  name : String,
+  target_path : String,
+) -> Unit raise Hdf5Error {
+  validate_writer_link_name(name, "hard link")
+  validate_writer_link_message_size(name, 11, "hard link")
+  let normalized_parent = canonical_writer_path(parent_path)
+  let resolved_target = self.resolve_object_path(target_path)
+  let link_path = writer_soft_link_path(normalized_parent, name)
+  guard !self.has_entry(link_path) else {
+    raise InvalidArgument("writer object path already exists")
+  }
+  self.ensure_groups(normalized_parent)
+  self.record_link(link_path)
+  self.hard_links.push({
+    parent_path: normalized_parent,
+    name,
+    target_path: resolved_target,
+  })
+  self.hard_link_indices.set(link_path, self.hard_links.length() - 1)
 }
 
 ///|
@@ -3900,9 +3965,10 @@ fn Hdf5Writer::add_attribute_with_dataspace(
   values : Hdf5WriteValues,
 ) -> Unit raise Hdf5Error {
   let normalized = canonical_writer_path(object_path)
-  guard self.has_object(normalized) else {
+  guard self.has_object(normalized) || self.has_hard_link(normalized) else {
     raise InvalidArgument("attribute target does not exist")
   }
+  let normalized = self.resolve_object_path(normalized)
   let encoded_name = @utf8.encode(name)
   guard encoded_name.length() > 0 && encoded_name.length() < 65535 else {
     raise InvalidArgument("attribute name is empty or too long")
@@ -8515,6 +8581,26 @@ fn Hdf5Writer::dense_link_entries(
           track_order,
         ),
         creation_order: self.link_creation_order(child.path),
+        flags: b'\x00',
+        shared_id: None,
+      })
+    }
+  }
+  for link in self.hard_links {
+    if link.parent_path == object.path {
+      let creation_order = self.link_creation_order(
+        writer_soft_link_path(link.parent_path, link.name),
+      )
+      entries.push({
+        name: link.name,
+        hash: writer_name_hash(link.name),
+        data: encode_hard_link(
+          link.name,
+          find_writable_object(objects, link.target_path).address,
+          creation_order,
+          track_order,
+        ),
+        creation_order,
         flags: b'\x00',
         shared_id: None,
       })

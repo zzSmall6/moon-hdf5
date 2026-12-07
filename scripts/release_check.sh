@@ -79,6 +79,13 @@ else
   "$python" scripts/verify_null_dataset_output.py
 fi
 
+echo "==> Hard-link output"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Hard-link verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_writer_hard_links.py
+fi
+
 echo "==> Datatype conversion interoperability"
 moon run src/cmd/conversion_demo --target native -- \
   "$conversion" testdata/datatypes_v114.h5 testdata/numeric_layouts.h5 \

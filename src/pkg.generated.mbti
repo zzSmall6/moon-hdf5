@@ -634,6 +634,7 @@ pub fn Hdf5Writer::add_external_dataset_typed(Self, String, Array[UInt64], Datat
 pub fn Hdf5Writer::add_external_link(Self, String, String, String, String) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_external_source(Self, String, &Hdf5Source) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_group(Self, String) -> Unit raise Hdf5Error
+pub fn Hdf5Writer::add_hard_link(Self, String, String, String) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_null_attribute(Self, String, String, Datatype) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_null_dataset(Self, String, Datatype) -> Unit raise Hdf5Error
 pub fn Hdf5Writer::add_soft_link(Self, String, String, String) -> Unit raise Hdf5Error

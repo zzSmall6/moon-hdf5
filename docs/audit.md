@@ -45,13 +45,13 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 597 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 599 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
 
 Interoperability scripts cover datatypes/conversion, filters, references,
-external/virtual data, dense/shared metadata and continued writes. Space tests
+hard links, external/virtual data, dense/shared metadata and continued writes. Space tests
 compare persisted sections with `H5Fget_free_sections`, verify exact accounting,
 allocate again with HDF5 and reopen. Resize checks cover v1/v2 B-trees,
 single-chunk, fixed-array and extensible-array indexes, 4-/8-byte addresses,
@@ -226,6 +226,21 @@ storage, null dataset and attribute dtypes, scalar/empty distinctions, HDF5
 continued dataset creation, reopen and MoonBit reads. The registry remains at
 0.4.4; no publication accompanies this work.
 
+## Post-release hard-link output
+
+`Hdf5Writer::add_hard_link` adds a group link to an existing group, dataset or
+committed datatype. Targets may be canonical object paths or earlier hard-link
+aliases; compact and dense groups encode the same target address, creation
+order and new-file address width. Attributes addressed through an alias apply
+to the target object. Duplicate paths, missing targets and object creation
+below an alias parent are rejected explicitly.
+
+Two regressions extend the suite from 597 to 599 tests per target.
+`verify_writer_hard_links.py` compares object addresses across canonical paths
+and aliases, checks a dense group, a named-datatype alias, an alias-of-alias,
+HDF5 continued hard-link creation, reopen and MoonBit reads. The registry
+remains at 0.4.4; no publication accompanies this work.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
@@ -235,7 +250,8 @@ recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve`, `set_file_space_page_size`,
 `Hdf5Writer::add_null_dataset`, `Hdf5Writer::add_null_attribute` and
-`Hdf5File::add_null_dataset`/`add_null_attribute` are additive APIs.
+`Hdf5File::add_null_dataset`/`add_null_attribute` plus
+`Hdf5Writer::add_hard_link` are additive APIs.
 
 SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
 allocator, whole-file compaction and general heap/index garbage collection
