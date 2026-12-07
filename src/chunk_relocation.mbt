@@ -19,9 +19,15 @@ fn Hdf5File::relocate_chunk_storage(
       )
   }
   let managers = self.free_space_managers()
+  let raw_address = match
+    raw_space_manager_address(info, self.superblock.offset_size) {
+    Some(address) => address
+    None =>
+      raise UnsupportedFeature("chunk relocation requires a raw-data manager")
+  }
   let mut raw_manager : Hdf5FreeSpaceManager? = None
   for manager in managers {
-    if manager.address == info.manager_addresses[2] {
+    if manager.address == raw_address {
       raw_manager = Some(manager)
     }
   }

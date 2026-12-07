@@ -98,6 +98,204 @@ fn space_coalesce(
 }
 
 ///|
+fn encode_new_space_sections(
+  manager_address : UInt64,
+  sections : Array[Hdf5FreeSection],
+  maximum_size : UInt64,
+  offset_size : Int32,
+) -> Bytes raise Hdf5Error {
+  guard !sections.is_empty() else {
+    raise InvalidArgument("new free-space manager requires sections")
+  }
+  let sorted = sections.copy()
+  sorted.sort_by(fn(left, right) {
+    let size_order = left.size.compare(right.size)
+    if size_order == 0 {
+      left.address.compare(right.address)
+    } else {
+      size_order
+    }
+  })
+  let buffer = @buffer.Buffer::Buffer()
+  buffer.write_bytes(b"FSSE\x00")
+  write_uint_width(buffer, manager_address, offset_size)
+  let count_width = space_encoding_width(sorted.length().to_uint64())
+  let size_width = space_encoding_width(maximum_size)
+  let address_width = 8
+  let mut index = 0
+  while index < sorted.length() {
+    let size = sorted[index].size
+    let mut end = index + 1
+    while end < sorted.length() && sorted[end].size == size {
+      end = end + 1
+    }
+    write_uint_width(buffer, (end - index).to_uint64(), count_width)
+    write_uint_width(buffer, size, size_width)
+    while index < end {
+      let section = sorted[index]
+      guard section.section_type == 0 && section.size > 0UL else {
+        raise InvalidField("invalid released free-space section")
+      }
+      write_uint_width(buffer, section.address, address_width)
+      buffer.write_byte(b'\x00')
+      index = index + 1
+    }
+  }
+  let payload = buffer.to_bytes()
+  buffer.write_uint_le(metadata_checksum(payload, 0, payload.length()))
+  buffer.to_bytes()
+}
+
+///|
+fn encode_new_space_manager_header(
+  total_space : UInt64,
+  total_sections : UInt64,
+  section_address : UInt64,
+  section_size : UInt64,
+  offset_size : Int32,
+  length_size : Int32,
+) -> Bytes {
+  let buffer = @buffer.Buffer::Buffer()
+  buffer.write_bytes(b"FSHD\x00\x01")
+  for value in [total_space, total_sections, total_sections, 0UL] {
+    write_uint_width(buffer, value, length_size)
+  }
+  for value in [3, 80, 120, 63] {
+    buffer.write_uint16_le(value.to_uint16())
+  }
+  write_uint_width(buffer, space_manager_maximum_size(length_size), length_size)
+  write_uint_width(buffer, section_address, offset_size)
+  write_uint_width(buffer, section_size, length_size)
+  write_uint_width(buffer, section_size, length_size)
+  let payload = buffer.to_bytes()
+  buffer.write_uint_le(metadata_checksum(payload, 0, payload.length()))
+  buffer.to_bytes()
+}
+
+///|
+fn Hdf5File::create_raw_space_manager(
+  self : Hdf5File,
+  sections : Array[Hdf5FreeSection],
+  output : FixedArray[Byte],
+  tail : @buffer.Buffer,
+) -> Unit raise Hdf5Error {
+  guard !sections.is_empty() else {
+    raise InvalidArgument("new raw free-space manager requires sections")
+  }
+  let info = match self.file_space_info() {
+    Some(info) if info.strategy == FsmAggregate && info.persistent => info
+    _ =>
+      raise UnsupportedFeature(
+        "raw free-space manager creation requires persistent aggregate space",
+      )
+  }
+  guard raw_space_manager_address(info, self.superblock.offset_size) is None else {
+    raise InvalidField("raw free-space manager is already installed")
+  }
+  let extension = self.object_header_at(
+    self.superblock.superblock_extension_address,
+  )
+  let message = match extension.first(0x17) {
+    Some(message) => message
+    None => raise InvalidField("file-space information message is missing")
+  }
+  let header_size = 18 +
+    7 * self.superblock.length_size +
+    self.superblock.offset_size
+  let manager_offset = next_aligned_tail_start(
+    self.bytes.length(),
+    tail.length(),
+    "create raw free-space manager",
+  )
+  let manager_address = file_offset_to_stored_address(
+    manager_offset,
+    self.superblock.base_address,
+  )
+  let section_offset = next_aligned_tail_start(
+    manager_offset.to_int(),
+    header_size,
+    "create raw free-space sections",
+  )
+  let section_address = file_offset_to_stored_address(
+    section_offset,
+    self.superblock.base_address,
+  )
+  let image = encode_new_space_sections(
+    manager_address,
+    sections,
+    space_manager_maximum_size(self.superblock.length_size),
+    self.superblock.offset_size,
+  )
+  let mut total_space = 0UL
+  for section in sections {
+    guard total_space <= 0xFFFFFFFFFFFFFFFFUL - section.size else {
+      raise InvalidField("free-space total overflow")
+    }
+    total_space = total_space + section.size
+  }
+  let header = encode_new_space_manager_header(
+    total_space,
+    sections.length().to_uint64(),
+    section_address,
+    image.length().to_uint64(),
+    self.superblock.offset_size,
+    self.superblock.length_size,
+  )
+  guard append_aligned_bytes_to_tail(
+      tail,
+      self.bytes.length(),
+      header,
+      "create raw free-space manager",
+    ) ==
+    manager_offset else {
+    raise InvalidField("raw free-space manager placement changed")
+  }
+  guard append_aligned_bytes_to_tail(
+      tail,
+      self.bytes.length(),
+      image,
+      "create raw free-space sections",
+    ) ==
+    section_offset else {
+    raise InvalidField("raw free-space section placement changed")
+  }
+  let address_offset = if message.data[0] == b'\x00' {
+    2 + self.superblock.length_size
+  } else {
+    5 + 2 * self.superblock.length_size + self.superblock.offset_size
+  }
+  let slot_offset = address_offset + 2 * self.superblock.offset_size
+  guard slot_offset + self.superblock.offset_size <= message.data.length() else {
+    raise InvalidField("file-space information is missing the raw manager slot")
+  }
+  patch_little_endian_uint(
+    output,
+    message.data_offset + slot_offset,
+    self.superblock.offset_size,
+    manager_address,
+    "raw free-space manager address",
+  )
+  if message.data[0] == b'\x01' {
+    let final_length = self.bytes.length().to_uint64() +
+      tail.length().to_uint64()
+    patch_little_endian_uint(
+      output,
+      message.data_offset + 5 + 2 * self.superblock.length_size,
+      self.superblock.offset_size,
+      file_offset_to_stored_address(final_length, self.superblock.base_address),
+      "file-space allocation boundary",
+    )
+  }
+  if message.checksum_offset >= 0 {
+    patch_metadata_checksum_in_place(
+      output,
+      message.chunk_start,
+      message.checksum_offset,
+    )
+  }
+}
+
+///|
 fn Hdf5File::write_space_sections(
   self : Hdf5File,
   manager : Hdf5FreeSpaceManager,
@@ -247,7 +445,11 @@ fn Hdf5File::reuse_contiguous_space(
     _ => return None
   }
   let managers = self.free_space_managers()
-  let address = info.manager_addresses[2]
+  let address = match
+    raw_space_manager_address(info, self.superblock.offset_size) {
+    Some(address) => address
+    None => return None
+  }
   let mut found : Hdf5FreeSpaceManager? = None
   for manager in managers {
     if manager.address == address {

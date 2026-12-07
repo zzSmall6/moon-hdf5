@@ -413,6 +413,55 @@ test "single-chunk datasets resize and append within their maximum extent" {
 }
 
 ///|
+test "shrinking installs a raw free-space manager when absent" {
+  let original = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_single.h5"),
+  )
+  let absent = btree_v1_undefined_address(original.superblock.offset_size)
+  let info = original.file_space_info().unwrap()
+  assert_eq(info.manager_addresses[2], absent)
+  let metadata = original.read_dataset_metadata("/data")
+  let chunk_address = metadata.layout.data_address
+  let chunk_size = chunk_byte_size(
+    metadata.layout.chunk_dimensions,
+    metadata.datatype.size,
+  )
+  let before = original.free_space_managers()
+  let mut before_total = 0UL
+  for manager in before {
+    before_total = before_total + manager.total_space
+  }
+  let shrunk = Hdf5File::parse(
+    original.resize_dataset("/data", [0UL, 4UL]) catch {
+      error => fail("shrink single chunk: " + error.message())
+    },
+  )
+  let updated = shrunk.file_space_info().unwrap()
+  assert_true(updated.manager_addresses[2] != absent)
+  let managers = shrunk.free_space_managers()
+  let mut manager : Hdf5FreeSpaceManager? = None
+  let mut after_total = 0UL
+  for item in managers {
+    if item.address == updated.manager_addresses[2] {
+      manager = Some(item)
+    }
+    after_total = after_total + item.total_space
+  }
+  let manager = manager.unwrap()
+  assert_eq(manager.total_space, chunk_size.to_uint64())
+  assert_eq(manager.sections.length(), 1)
+  assert_eq(manager.sections[0].address, chunk_address)
+  assert_eq(manager.sections[0].size, chunk_size.to_uint64())
+  assert_eq(after_total, before_total + chunk_size.to_uint64())
+  assert_eq(resize_test_integers(shrunk.read_dataset("/data")), [])
+  let regrown = Hdf5File::parse(shrunk.resize_dataset("/data", [4UL, 4UL]))
+  assert_eq(
+    resize_test_integers(regrown.read_dataset("/data")),
+    Array::make(16, -1L),
+  )
+}
+
+///|
 test "existing files append variable-length values beyond the index entries" {
   let writer = Hdf5Writer::new()
   let initial = ["moon"]

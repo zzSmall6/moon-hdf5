@@ -31,6 +31,34 @@ pub(all) struct Hdf5FileSpaceInfo {
 pub extend Hdf5FileSpaceInfo with @debug.Debug::{to_repr}
 
 ///|
+/// Returns the persisted raw-data manager address. Non-paged file-space
+/// messages store six or twelve manager slots in H5F_mem_t order, with DRAW at
+/// index 2. Undefined slots have no manager yet.
+fn raw_space_manager_address(
+  info : Hdf5FileSpaceInfo,
+  offset_size : Int32,
+) -> UInt64? {
+  if info.manager_addresses.length() <= 2 {
+    return None
+  }
+  let address = info.manager_addresses[2]
+  if address == btree_v1_undefined_address(offset_size) {
+    None
+  } else {
+    Some(address)
+  }
+}
+
+///|
+fn space_manager_maximum_size(length_size : Int32) -> UInt64 {
+  if length_size >= 8 {
+    0x7FFFFFFFFFFFFFFFUL
+  } else {
+    (1UL << (8 * length_size)) - 1UL
+  }
+}
+
+///|
 /// A persisted free region; addresses are relative to the file's base address.
 #derive(Eq, @debug.Debug)
 pub(all) struct Hdf5FreeSection {

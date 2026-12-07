@@ -206,6 +206,10 @@ stay within their declared maximum extent. Regrowing returns fill values in
 discarded regions. `append_dataset` grows axes whose maximum permits it,
 including finite fixed-array and single-chunk axes, and patches each affected
 chunk at the old trailing corner.
+When persistent aggregate file space has no raw-data manager yet, released
+chunk or contiguous storage creates a checksummed `DRAW` `FSHD`/`FSSE` manager
+at an appended aligned location and installs its address in the corresponding
+superblock-extension slot.
 Variable-length and reference heap prefixes are copied verbatim from the prior
 EOF to preserve alignment.
 

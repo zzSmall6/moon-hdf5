@@ -85,16 +85,22 @@ fn Hdf5File::prepare_deleted_storage(
     _ => return None
   }
   let managers = self.free_space_managers()
+  let raw_address = raw_space_manager_address(info, self.superblock.offset_size)
   let mut found : Hdf5FreeSpaceManager? = None
   for manager in managers {
-    if manager.address == info.manager_addresses[2] {
+    if raw_address is Some(address) && manager.address == address {
       found = Some(manager)
     }
   }
+  if raw_address is Some(_) && found is None {
+    raise InvalidField("raw free-space manager address is unresolved")
+  }
   let manager = match found {
     Some(manager) if manager.ghost_sections == 0UL &&
-      manager.sections.all(section => section.section_type == 0) => manager
-    _ => return None
+      manager.sections.all(section => section.section_type == 0) =>
+      Some(manager)
+    Some(_) => return None
+    None => None
   }
   let header = self.object_header_at(target.address)
   let metadata = read_dataset_metadata(
@@ -149,13 +155,24 @@ fn Hdf5File::prepare_deleted_storage(
       }
     }
   }
-  let start = address_to_offset(manager.address, self.superblock.base_address)
-  let maximum = read_uint_at(
-    self.bytes,
-    start + 14 + 4 * self.superblock.length_size,
-    self.superblock.length_size,
-    true,
-  )
+  let (maximum, remaining) = match manager {
+    Some(manager) => {
+      let start = address_to_offset(
+        manager.address,
+        self.superblock.base_address,
+      )
+      (
+        read_uint_at(
+          self.bytes,
+          start + 14 + 4 * self.superblock.length_size,
+          self.superblock.length_size,
+          true,
+        ),
+        manager.sections.copy(),
+      )
+    }
+    None => (space_manager_maximum_size(self.superblock.length_size), [])
+  }
   space_coalesce(released, maximum) |> ignore
   for section in released {
     guard section.size <= 0x7FFFFFFFUL else {
@@ -175,7 +192,7 @@ fn Hdf5File::prepare_deleted_storage(
     manager,
     threshold: info.threshold,
     maximum,
-    remaining: manager.sections.copy(),
+    remaining,
     released,
     changed: true,
   })

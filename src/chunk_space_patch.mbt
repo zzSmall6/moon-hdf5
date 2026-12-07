@@ -1,6 +1,6 @@
 ///|
 priv struct ChunkSpacePatch {
-  manager : Hdf5FreeSpaceManager
+  manager : Hdf5FreeSpaceManager?
   threshold : UInt64
   maximum : UInt64
   mut remaining : Array[Hdf5FreeSection]
@@ -23,23 +23,40 @@ fn Hdf5File::chunk_space_patch(
   }
   let managers = self.free_space_managers()
   let mut selected : Hdf5FreeSpaceManager? = None
+  let raw_address = raw_space_manager_address(info, self.superblock.offset_size)
   for manager in managers {
-    if manager.address == info.manager_addresses[2] {
+    if raw_address is Some(address) && manager.address == address {
       selected = Some(manager)
     }
   }
+  if raw_address is Some(_) && selected is None {
+    raise InvalidField("raw free-space manager address is unresolved")
+  }
   let manager = match selected {
     Some(manager) if manager.ghost_sections == 0UL &&
-      manager.sections.all(section => section.section_type == 0) => manager
-    _ => return None
+      manager.sections.all(section => section.section_type == 0) =>
+      Some(manager)
+    Some(_) => return None
+    None => None
   }
-  let start = address_to_offset(manager.address, self.superblock.base_address)
-  let maximum = read_uint_at(
-    self.bytes,
-    start + 14 + 4 * self.superblock.length_size,
-    self.superblock.length_size,
-    true,
-  )
+  let (maximum, remaining) = match manager {
+    Some(manager) => {
+      let start = address_to_offset(
+        manager.address,
+        self.superblock.base_address,
+      )
+      (
+        read_uint_at(
+          self.bytes,
+          start + 14 + 4 * self.superblock.length_size,
+          self.superblock.length_size,
+          true,
+        ),
+        manager.sections.copy(),
+      )
+    }
+    None => (space_manager_maximum_size(self.superblock.length_size), [])
+  }
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
@@ -97,7 +114,7 @@ fn Hdf5File::chunk_space_patch(
     manager,
     threshold: info.threshold,
     maximum,
-    remaining: manager.sections.copy(),
+    remaining,
     released: [],
     changed: false,
   })
@@ -156,6 +173,13 @@ fn finish_chunk_space_patch(
   let file = Hdf5File::parse(bytes)
   let output = bytes.to_fixedarray()
   let tail = @buffer.Buffer::Buffer()
-  file.write_space_sections(state.manager, normalized, output, tail)
+  match state.manager {
+    Some(manager) =>
+      file.write_space_sections(manager, normalized, output, tail)
+    None =>
+      if !normalized.is_empty() {
+        file.create_raw_space_manager(normalized, output, tail)
+      }
+  }
   file.finish_appended_image(output, tail)
 }

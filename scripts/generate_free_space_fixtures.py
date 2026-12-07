@@ -19,6 +19,28 @@ CASES = (
 )
 
 
+def generate_single_manager_file() -> None:
+    path = ROOT / "testdata" / "free_space_single.h5"
+    fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
+    fcpl.set_sizes(8, 8)
+    fcpl.set_file_space_strategy(h5py.h5f.FSPACE_STRATEGY_FSM_AGGR, True, 1)
+    fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
+    fapl.set_libver_bounds(h5py.h5f.LIBVER_LATEST, h5py.h5f.LIBVER_LATEST)
+    fid = h5py.h5f.create(bytes(path), h5py.h5f.ACC_TRUNC, fcpl=fcpl, fapl=fapl)
+    with h5py.File(fid) as handle:
+        data = handle.create_dataset(
+            "data",
+            shape=(4, 4),
+            maxshape=(4, 4),
+            chunks=(4, 4),
+            dtype="<i4",
+            fillvalue=-1,
+            track_times=False,
+        )
+        data[:] = np.arange(16, dtype="<i4").reshape(4, 4)
+        handle.create_dataset("keep", data=np.arange(8, dtype="<i4"))
+
+
 def generate() -> None:
     if h5py.version.hdf5_version != "1.14.6":
         raise SystemExit("free-space fixtures require HDF5 1.14.6")
@@ -43,6 +65,7 @@ def generate() -> None:
                 del handle[f"data_{index}"]
         with h5py.File(path, "r") as handle:
             print(path.name, handle.id.get_freespace(), path.stat().st_size)
+    generate_single_manager_file()
 
 
 if __name__ == "__main__":

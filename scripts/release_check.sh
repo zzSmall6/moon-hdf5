@@ -346,6 +346,7 @@ if [ "${SKIP_H5PY:-0}" != "1" ]; then
   "$python" scripts/verify_fixed_array_resize.py
   "$python" scripts/verify_fixed_array_append.py
   "$python" scripts/verify_single_chunk_resize.py
+  "$python" scripts/verify_free_space_manager_creation.py
   "$python" scripts/verify_string_shrink.py
   "$python" scripts/verify_sequence_shrink.py
   "$python" scripts/verify_metadata_continued.py
