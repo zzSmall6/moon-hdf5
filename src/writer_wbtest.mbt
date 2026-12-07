@@ -5016,7 +5016,7 @@ test "writer round-trips variable-length sequences" {
 }
 
 ///|
-test "writer rejects invalid time bitfield opaque and sequence types" {
+test "writer rejects invalid time bitfield and opaque types" {
   let invalid_time : Hdf5Error? = try {
     Datatype::write_time(0) |> ignore
     None
@@ -5035,13 +5035,6 @@ test "writer rejects invalid time bitfield opaque and sequence types" {
   } catch {
     error => Some(error)
   }
-  let nested_sequence : Hdf5Error? = try {
-    let base = Datatype::write_vlen_sequence(Datatype::write_integer(true, 4))
-    Datatype::write_vlen_sequence(base) |> ignore
-    None
-  } catch {
-    error => Some(error)
-  }
   assert_eq(
     invalid_time,
     Some(InvalidArgument("writer time datatype width is invalid")),
@@ -5054,10 +5047,11 @@ test "writer rejects invalid time bitfield opaque and sequence types" {
     invalid_opaque,
     Some(InvalidArgument("writer opaque datatype width is invalid")),
   )
-  assert_eq(
-    nested_sequence,
-    Some(InvalidArgument("writer variable-length sequence base is invalid")),
+  let nested_sequence = Datatype::write_vlen_sequence(
+    Datatype::write_vlen_sequence(Datatype::write_integer(true, 4)),
   )
+  assert_eq(nested_sequence.class, 9)
+  assert_eq(nested_sequence.base_types[0].class, 9)
 
   let writer = Hdf5Writer::new()
   let sequence = Datatype::write_vlen_sequence(Datatype::write_integer(true, 4))

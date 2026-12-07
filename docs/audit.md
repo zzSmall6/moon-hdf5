@@ -18,9 +18,10 @@ resize semantics and dense/shared metadata continued writes.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
-  the old/new extent intersection. Nested vlen/reference shrinking fails
-  explicitly. Partial sanitization visits only allocated boundary chunks;
-  interior storage and sparse holes remain unchanged.
+  the old/new extent intersection. Nested variable-length and reference
+  shrinking clone every heap-backed descriptor recursively. Partial
+  sanitization visits only allocated boundary chunks; interior storage and
+  sparse holes remain unchanged.
 - Editor APIs return a new image; errors do not modify the input bytes.
   Sink output can be partially written after callback/I/O failure; source
   callbacks must be repeatable. Unsupported structures and conversion errors
@@ -43,7 +44,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 575 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 579 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -84,7 +85,7 @@ default or custom fills. Populated sanitized boundary slots own distinct heap
 objects, preserving fills and other values during subsequent HDF5 overwrites.
 Old heaps remain allocated; collections split at the 16-bit object-index limit
 and reject length-width overflow. Partial string filters are limited to
-shuffle/deflate; nested vlen and references still fail explicitly.
+shuffle/deflate; nested paths are covered by the later recursive-heap audit.
 
 Seven regressions cover resize intersections, sparse fills, independent slots,
 collection splitting, malformed descriptors and failure atomicity.
@@ -103,9 +104,10 @@ with other slots, fills or datasets. Old heaps remain allocated. Element-count
 multiplication and heap payload lengths are checked before copying. Empty
 sequences, custom fills, fixed compound/array bases, byte order, skipped filter
 masks and 65,535-object heap splitting have regressions; nested heaps/references
-remain explicitly unsupported.
+are covered by the later recursive-heap audit.
 
-Eight tests extend the suite to 575 per target. `verify_sequence_shrink.py`
+Eight tests extended the suite to 575 per target at that stage.
+`verify_sequence_shrink.py`
 checks HDF5-generated old/new indexes, 4-/8-byte addresses, user blocks, managers
 and compression, plus writer-produced shared sequences/custom fills. It checks
 individual overwrites, repeated reopen, further HDF5 resizing and other datasets.
@@ -116,12 +118,29 @@ regrowth; the h5py `fillvalue` accessor returned invalid values/double-free on
 an original writer image and is not used by this verifier. The registry remains
 at 0.4.4; no publication accompanies this work.
 
+## Post-release recursive heap shrinking
+
+Heap-backed shrinking now traverses compound members, fixed arrays, nested
+variable-length sequences and all documented reference forms. Each populated
+descriptor receives an independent heap object, so later HDF5 overwrites cannot
+delete data still used by another slot, a custom fill or another dataset.
+Version-4 same-file object references stay inline; external object references
+and version-4 region/attribute references clone their indirect payloads.
+Legacy region references clone their descriptor payloads as well. Heap
+collections still split at 65,535 objects, and old heaps remain allocated.
+
+Writer variable-length sequence datatypes now accept bases that contain nested
+variable-length fields. Four new tests cover direct nested vlen output and
+shrinking, nested descriptors, legacy/version-4 reference datasets, reference
+sequences and compound string/reference values. The suite is 579 tests per
+target. The registry remains at 0.4.4; no publication accompanies this work.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
-not expect shrink/regrow to recover old chunk contents. Standalone vlen-string
-and fixed-base sequence shrinking is supported; nested vlen/reference shrinking raises
-`UnsupportedFeature`. New writer files keep subsequent HDF5 messages
+not expect shrink/regrow to recover old chunk contents. Variable-length,
+nested variable-length and documented reference shrinking is supported with
+recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve` is an additive writer option.
 

@@ -55,11 +55,12 @@ fn encode_resized_dataspace(
 /// chunks, and removes fully excluded chunks from v1/v2 B-tree or extensible-
 /// array indexes. A persistent aggregate raw manager enables conservative
 /// payload reclamation; otherwise unreferenced bytes remain allocated.
-/// Standalone variable-length strings clone sanitized boundary descriptors;
-/// sequences with fixed-width, non-reference bases clone all allocated retained
-/// chunks into independent heap objects. Old heaps remain allocated. Vlen
-/// sanitization supports shuffle/deflate. Nested vlen and reference datatype
-/// shrinking is explicitly rejected.
+/// Heap-backed values clone their descriptors into independent heap objects.
+/// Nested variable-length values, compound/array fields and legacy or version-4
+/// region/attribute references are traversed recursively. Sequences clone all
+/// allocated retained chunks; strings and other boundary values clone only the
+/// sanitized chunks. Old heaps remain allocated. Heap sanitization supports
+/// shuffle/deflate. Same-file version-4 object references remain inline.
 /// Index metadata remains allocated. Mixed growth/shrink retains only the
 /// intersection of the old and new extents.
 ///

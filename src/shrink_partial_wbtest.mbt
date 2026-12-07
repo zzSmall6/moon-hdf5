@@ -66,29 +66,35 @@ test "mixed shrinking and growing dimensions never resurrect removed values" {
 }
 
 ///|
-test "nested heap-backed sequence shrink is explicitly rejected" {
+test "nested heap-backed array shrinking preserves retained values" {
   let writer = Hdf5Writer::new()
+  let datatype = Datatype::write_array(Datatype::write_vlen_string(), [1UL])
+  let values : Array[DatasetValue] = Array::makei(4, index => {
+    Elements([Text("value-" + index.to_string())])
+  })
   writer.add_extensible_dataset(
     "/names",
     [4UL],
     [None],
     [2U],
-    StructuredValues(
-      Datatype::write_array(Datatype::write_vlen_string(), [1UL]),
-      Array::make(4, Elements([Text("")])),
-    ),
+    StructuredValues(datatype, values),
+    fill_value=StructuredValues(datatype, [Elements([Text("fill")])]),
+    filters=[Shuffle, Deflate(4)],
   )
   let file = Hdf5File::parse(writer.encode())
-  assert_true(
-    try {
-      file.resize_dataset("/names", [3UL]) |> ignore
-      false
-    } catch {
-      UnsupportedFeature(message) => message.contains("heap-backed")
-      _ => false
-    },
-  )
-  assert_eq(file.read_dataset_metadata("/names").dataspace.dimensions, [4UL])
+  let small = Hdf5File::parse(file.resize_dataset("/names", [3UL]))
+  assert_eq(structured_values(small.read_dataset("/names")), [
+    values[0],
+    values[1],
+    values[2],
+  ])
+  let grown = Hdf5File::parse(small.resize_dataset("/names", [4UL]))
+  assert_eq(structured_values(grown.read_dataset("/names")), [
+    values[0],
+    values[1],
+    values[2],
+    Elements([Text("fill")]),
+  ])
 }
 
 ///|

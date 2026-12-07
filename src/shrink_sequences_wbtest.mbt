@@ -271,39 +271,19 @@ test "sparse sequence shrinking preserves skipped filter masks without dense all
 }
 
 ///|
-test "sequences containing references or nested heaps remain explicitly unsupported" {
+test "heap-backed shrinking recognizes nested sequences and references" {
   let nested = {
     ..Datatype::write_vlen_sequence(Datatype::write_integer(true, 4)),
     base_types: [Datatype::write_vlen_string()],
   }
-  assert_true(!shrink_supported_vlen(nested))
+  assert_true(shrink_supported_heap(nested))
   for
     base in [
       Datatype::write_object_reference(),
       Datatype::write_version4_object_reference(),
     ] {
     let datatype = Datatype::write_vlen_sequence(base)
-    let writer = Hdf5Writer::new()
-    writer.add_extensible_dataset(
-      "/data",
-      [4UL],
-      [None],
-      [2U],
-      StructuredValues(datatype, Array::make(4, Sequence([]))),
-    )
-    let original = writer.encode()
-    let file = Hdf5File::parse(original)
-    for extent in [3UL, 2UL, 0UL] {
-      let error = try {
-        file.resize_dataset("/data", [extent]) |> ignore
-        None
-      } catch {
-        error => Some(error)
-      }
-      assert_true(error is Some(UnsupportedFeature(_)))
-      assert_eq(file.bytes, original)
-      assert_eq(file.read_dataset_metadata("/data").dataspace.dimensions, [4UL])
-    }
+    assert_true(shrink_supported_heap(datatype))
   }
 }
 

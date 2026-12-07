@@ -19,14 +19,9 @@ fn Hdf5File::sanitize_partial_shrink(
   if !shrinking {
     return self.bytes
   }
-  let heap_shrink = shrink_supported_vlen(metadata.datatype)
-  let sequence_shrink = heap_shrink && !metadata.datatype.vlen_is_string
-  guard (!datatype_contains_vlen(metadata.datatype) || heap_shrink) &&
-    !datatype_contains_reference(metadata.datatype) else {
-    raise UnsupportedFeature(
-      "shrinking heap-backed or reference datatypes is not supported",
-    )
-  }
+  let heap_shrink = shrink_supported_heap(metadata.datatype)
+  let sequence_shrink = metadata.datatype.class == 9 &&
+    !metadata.datatype.vlen_is_string
   if !partial && !sequence_shrink {
     return self.bytes
   }
@@ -35,14 +30,9 @@ fn Hdf5File::sanitize_partial_shrink(
     None => []
   }
   if heap_shrink {
-    guard metadata.datatype.size == 8 + self.superblock.offset_size else {
-      raise UnsupportedFeature(
-        "variable-length descriptor width is not supported",
-      )
-    }
     guard filters.all(filter => filter.id == 1 || filter.id == 2) else {
       raise UnsupportedFeature(
-        "variable-length shrinking supports only shuffle and deflate filters",
+        "heap-backed shrinking supports only shuffle and deflate filters",
       )
     }
   }
@@ -143,7 +133,7 @@ fn Hdf5File::sanitize_partial_shrink(
       continue
     }
     if heap_shrink {
-      self.clone_shrunk_vlen_chunk(chunk, metadata.datatype, tail)
+      self.clone_shrunk_heap_chunk(chunk, metadata.datatype, tail)
     }
     let encoded = if filters.is_empty() {
       chunk.unsafe_reinterpret_as_bytes()

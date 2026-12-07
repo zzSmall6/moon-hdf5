@@ -180,7 +180,7 @@ test "string boundary cloning splits collections at the heap index limit" {
 }
 
 ///|
-test "unsupported nested strings and references fail without changing the file" {
+test "nested string arrays and object references shrink successfully" {
   let nested = Datatype::write_array(Datatype::write_vlen_string(), [1UL])
   let writer = Hdf5Writer::new()
   writer.add_extensible_dataset(
@@ -199,17 +199,34 @@ test "unsupported nested strings and references fail without changing the file" 
   )
   let original = writer.encode()
   let file = Hdf5File::parse(original)
-  for path in ["/nested", "/refs"] {
-    let error = try {
-      file.resize_dataset(path, [3UL]) |> ignore
-      None
-    } catch {
-      error => Some(error)
+  let shrunk = Hdf5File::parse(file.resize_dataset("/nested", [3UL]))
+  assert_eq(shrunk.read_dataset_metadata("/nested").dataspace.dimensions, [3UL])
+  match shrunk.read_dataset("/nested").values {
+    Structured(values) => {
+      assert_eq(values.length(), 3)
+      for value in values {
+        assert_true(value is Elements([Text("nested")]))
+      }
     }
-    assert_true(error is Some(UnsupportedFeature(_)))
-    assert_eq(file.bytes, original)
-    assert_eq(file.read_dataset_metadata(path).dataspace.dimensions, [4UL])
+    _ => fail("expected nested string values")
   }
+  let grown = Hdf5File::parse(shrunk.resize_dataset("/nested", [4UL]))
+  assert_eq(grown.read_dataset_metadata("/nested").dataspace.dimensions, [4UL])
+  let references = Hdf5File::parse(file.resize_dataset("/refs", [3UL]))
+  match references.read_dataset("/refs").values {
+    Structured(values) => {
+      assert_eq(values.length(), 3)
+      for value in values {
+        match value {
+          Reference(reference) =>
+            assert_true(references.resolve_object_reference(reference) is None)
+          _ => fail("expected object reference values")
+        }
+      }
+    }
+    _ => fail("expected object reference values")
+  }
+  assert_eq(file.bytes, original)
 }
 
 ///|

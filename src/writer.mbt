@@ -279,7 +279,8 @@ pub fn Datatype::write_opaque(
 }
 
 ///|
-/// Creates a variable-length sequence datatype with a fixed-size base type.
+/// Creates a variable-length sequence datatype whose base may itself contain
+/// supported variable-length fields.
 pub fn Datatype::write_vlen_sequence(
   base : Datatype,
 ) -> Datatype raise Hdf5Error {
@@ -288,7 +289,8 @@ pub fn Datatype::write_vlen_sequence(
 
 ///|
 /// Creates a variable-length sequence datatype for a file with the given
-/// on-disk heap address width.
+/// on-disk heap address width. The base may contain nested variable-length
+/// fields.
 pub fn Datatype::write_vlen_sequence_with_address_size(
   base : Datatype,
   address_size : Int32,
@@ -297,9 +299,6 @@ pub fn Datatype::write_vlen_sequence_with_address_size(
     raise InvalidArgument(
       "writer variable-length address size must be 4 or 8 bytes",
     )
-  }
-  guard !datatype_contains_vlen(base) else {
-    raise InvalidArgument("writer variable-length sequence base is invalid")
   }
   writer_datatype(9, address_size + 8, base_types=[base])
 }
@@ -1495,11 +1494,6 @@ fn validate_writer_datatype(
           raise InvalidArgument("writer variable-length sequence is invalid")
         }
         let base = datatype.base_types[0]
-        guard !datatype_contains_vlen(base) else {
-          raise InvalidArgument(
-            "writer variable-length sequence base must be fixed-size",
-          )
-        }
         validate_writer_datatype(base, depth + 1, reference_address_size~)
       }
     }
