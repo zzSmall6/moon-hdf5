@@ -1,22 +1,28 @@
 ///|
-fn space_allocate(
+fn space_allocate_class(
   sections : Array[Hdf5FreeSection],
   size : UInt64,
   alignment : UInt64,
+  section_type : Int32,
 ) -> (UInt64, Array[Hdf5FreeSection])? raise Hdf5Error {
   guard size > 0UL && alignment > 0UL && (alignment & (alignment - 1UL)) == 0UL else {
     raise InvalidArgument(
       "space allocation requires positive size and power-of-two alignment",
     )
   }
+  guard section_type >= -1 && section_type <= 2 else {
+    raise InvalidField("invalid free-space section class")
+  }
   let mut selected = -1
   let mut address = 0UL
   for index in 0..<sections.length() {
     let section = sections[index]
-    guard section.section_type == 0 &&
+    guard section.section_type >= 0 &&
+      section.section_type <= 2 &&
+      (section_type < 0 || section.section_type == section_type) &&
       section.size > 0UL &&
       section.address <= 0xFFFFFFFFFFFFFFFFUL - section.size else {
-      raise InvalidField("invalid simple free-space section")
+      raise InvalidField("invalid free-space section")
     }
     if section.address <= 0xFFFFFFFFFFFFFFFFUL - (alignment - 1UL) {
       let start = (section.address + alignment - 1UL) & (0UL - alignment)
@@ -46,7 +52,7 @@ fn space_allocate(
         remaining.push({
           address: section.address,
           size: address - section.address,
-          section_type: 0,
+          section_type: section.section_type,
         })
       }
       let end = address + size
@@ -54,7 +60,7 @@ fn space_allocate(
         remaining.push({
           address: end,
           size: section.address + section.size - end,
-          section_type: 0,
+          section_type: section.section_type,
         })
       }
     }
@@ -63,38 +69,94 @@ fn space_allocate(
 }
 
 ///|
-fn space_coalesce(
+fn space_can_merge(
+  previous : Hdf5FreeSection,
+  section : Hdf5FreeSection,
+  page_size : UInt64,
+) -> Bool {
+  if previous.address + previous.size != section.address ||
+    previous.section_type != section.section_type {
+    return false
+  }
+  if previous.section_type != 1 {
+    return true
+  }
+  guard page_size > 0UL else { return false }
+  let end = section.address + section.size - 1UL
+  previous.address / page_size == end / page_size
+}
+
+///|
+fn space_coalesce_class(
   sections : Array[Hdf5FreeSection],
   maximum_size : UInt64,
+  section_type : Int32,
+  page_size : UInt64,
 ) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  guard section_type >= 0 && section_type <= 2 else {
+    raise InvalidField("invalid free-space section class")
+  }
+  guard section_type != 1 || page_size > 0UL else {
+    raise InvalidField("small free-space sections require a page size")
+  }
   let sorted = sections.copy()
   sorted.sort_by(fn(left, right) { left.address.compare(right.address) })
   let result : Array[Hdf5FreeSection] = []
   for section in sorted {
-    guard section.section_type == 0 &&
+    guard section.section_type == section_type &&
       section.size > 0UL &&
       section.size <= maximum_size &&
       section.address <= 0xFFFFFFFFFFFFFFFFUL - section.size else {
       raise InvalidField("invalid released free-space section")
     }
+    if section.section_type == 1 {
+      guard section.size < page_size &&
+        section.address / page_size ==
+        (section.address + section.size - 1UL) / page_size else {
+        raise InvalidField("small free-space section crosses a page boundary")
+      }
+    }
     if result.length() > 0 {
       let previous = result[result.length() - 1]
-      let end = previous.address + previous.size
-      guard section.address >= end else {
+      guard section.address >= previous.address + previous.size else {
         raise InvalidField("released storage overlaps a free-space section")
       }
-      if section.address == end && previous.size <= maximum_size - section.size {
+      if space_can_merge(previous, section, page_size) {
+        guard previous.size <= maximum_size - section.size else {
+          raise InvalidField("released free-space section is too large")
+        }
+        let merged_size = previous.size + section.size
+        guard section_type != 1 || merged_size <= page_size else {
+          raise InvalidField("small free-space section crosses a page boundary")
+        }
         result[result.length() - 1] = {
           address: previous.address,
-          size: previous.size + section.size,
-          section_type: 0,
+          size: merged_size,
+          section_type,
         }
         continue
       }
     }
-    result.push(section)
+    result.push({ address: section.address, size: section.size, section_type, })
   }
   result
+}
+
+///|
+fn space_validate_regions(
+  sections : Array[Hdf5FreeSection],
+) -> Unit raise Hdf5Error {
+  let sorted = sections.copy()
+  sorted.sort_by(fn(left, right) { left.address.compare(right.address) })
+  let mut end = 0UL
+  for section in sorted {
+    guard section.size > 0UL &&
+      section.address <= 0xFFFFFFFFFFFFFFFFUL - section.size &&
+      section.address >= end else {
+      raise InvalidField("live storage regions overlap or overflow")
+    }
+    end = section.address + section.size
+  }
 }
 
 ///|
@@ -133,11 +195,13 @@ fn encode_new_space_sections(
     write_uint_width(buffer, size, size_width)
     while index < end {
       let section = sorted[index]
-      guard section.section_type == 0 && section.size > 0UL else {
+      guard section.section_type >= 0 &&
+        section.section_type <= 2 &&
+        section.size > 0UL else {
         raise InvalidField("invalid released free-space section")
       }
       write_uint_width(buffer, section.address, address_width)
-      buffer.write_byte(b'\x00')
+      buffer.write_byte(section.section_type.to_byte())
       index = index + 1
     }
   }
@@ -173,24 +237,47 @@ fn encode_new_space_manager_header(
 }
 
 ///|
-fn Hdf5File::create_raw_space_manager(
+fn Hdf5File::space_manager_maximum(
   self : Hdf5File,
+  manager : Hdf5FreeSpaceManager,
+) -> UInt64 raise Hdf5Error {
+  let start = address_to_offset(manager.address, self.superblock.base_address)
+  read_uint_at(
+    self.bytes,
+    start + 14 + 4 * self.superblock.length_size,
+    self.superblock.length_size,
+    true,
+  )
+}
+
+///|
+fn Hdf5File::create_space_manager(
+  self : Hdf5File,
+  info : Hdf5FileSpaceInfo,
+  slot : Int32,
+  section_type : Int32,
   sections : Array[Hdf5FreeSection],
   output : FixedArray[Byte],
   tail : @buffer.Buffer,
 ) -> Unit raise Hdf5Error {
   guard !sections.is_empty() else {
-    raise InvalidArgument("new raw free-space manager requires sections")
+    raise InvalidArgument("new free-space manager requires sections")
   }
-  let info = match self.file_space_info() {
-    Some(info) if info.strategy == FsmAggregate && info.persistent => info
-    _ =>
-      raise UnsupportedFeature(
-        "raw free-space manager creation requires persistent aggregate space",
-      )
+  guard can_create_space_manager(info, slot) else {
+    raise UnsupportedFeature(
+      "free-space manager creation is not supported for this strategy and slot",
+    )
   }
-  guard raw_space_manager_address(info, self.superblock.offset_size) is None else {
-    raise InvalidField("raw free-space manager is already installed")
+  guard space_manager_address(info, slot, self.superblock.offset_size) is None else {
+    raise InvalidField("free-space manager is already installed")
+  }
+  let maximum = space_manager_maximum_size(self.superblock.length_size)
+  for section in sections {
+    guard section.section_type == section_type &&
+      section.size > 0UL &&
+      section.size <= maximum else {
+      raise InvalidField("invalid new free-space manager section")
+    }
   }
   let extension = self.object_header_at(
     self.superblock.superblock_extension_address,
@@ -223,7 +310,7 @@ fn Hdf5File::create_raw_space_manager(
   let image = encode_new_space_sections(
     manager_address,
     sections,
-    space_manager_maximum_size(self.superblock.length_size),
+    maximum,
     self.superblock.offset_size,
   )
   let mut total_space = 0UL
@@ -264,16 +351,16 @@ fn Hdf5File::create_raw_space_manager(
   } else {
     5 + 2 * self.superblock.length_size + self.superblock.offset_size
   }
-  let slot_offset = address_offset + 2 * self.superblock.offset_size
+  let slot_offset = address_offset + slot * self.superblock.offset_size
   guard slot_offset + self.superblock.offset_size <= message.data.length() else {
-    raise InvalidField("file-space information is missing the raw manager slot")
+    raise InvalidField("file-space information is missing the manager slot")
   }
   patch_little_endian_uint(
     output,
     message.data_offset + slot_offset,
     self.superblock.offset_size,
     manager_address,
-    "raw free-space manager address",
+    "free-space manager address",
   )
   if message.data[0] == b'\x01' {
     let final_length = self.bytes.length().to_uint64() +
@@ -352,7 +439,10 @@ fn Hdf5File::write_space_sections(
     while index < end {
       let section = sorted[index]
       write_uint_width(encoded, section.address, (bits + 7) / 8)
-      encoded.write_byte(b'\x00')
+      guard section.section_type >= 0 && section.section_type <= 2 else {
+        raise InvalidField("invalid free-space section class")
+      }
+      encoded.write_byte(section.section_type.to_byte())
       guard total <= 0xFFFFFFFFFFFFFFFFUL - section.size else {
         raise InvalidField("free-space total overflow")
       }
@@ -429,6 +519,374 @@ fn Hdf5File::write_space_sections(
 }
 
 ///|
+/// Mutable view of the raw-data free-space managers. Paged files have a small
+/// DRAW manager and a generic large manager; non-paged files have one simple
+/// DRAW manager. All addresses are stored file addresses.
+priv struct RawSpaceState {
+  info : Hdf5FileSpaceInfo
+  page_size : UInt64
+  threshold : UInt64
+  all_managers : Array[Hdf5FreeSpaceManager]
+  direct_manager : Hdf5FreeSpaceManager?
+  direct_maximum : UInt64
+  mut direct_sections : Array[Hdf5FreeSection]
+  mut direct_changed : Bool
+  large_manager : Hdf5FreeSpaceManager?
+  large_maximum : UInt64
+  mut large_sections : Array[Hdf5FreeSection]
+  mut large_changed : Bool
+}
+
+///|
+fn find_space_manager(
+  managers : Array[Hdf5FreeSpaceManager],
+  address : UInt64?,
+) -> Hdf5FreeSpaceManager? {
+  let address = match address {
+    Some(address) => address
+    None => return None
+  }
+  for manager in managers {
+    if manager.address == address {
+      return Some(manager)
+    }
+  }
+  None
+}
+
+///|
+fn Hdf5File::raw_space_state(
+  self : Hdf5File,
+  info : Hdf5FileSpaceInfo,
+) -> RawSpaceState raise Hdf5Error {
+  guard supports_persisted_raw_space(info) else {
+    raise UnsupportedFeature("persistent aggregate free space is required")
+  }
+  let offset_size = self.superblock.offset_size
+  let page_size = file_space_page_size(info)
+  let managers = self.free_space_managers()
+  let direct_address = raw_space_manager_address(info, offset_size)
+  let direct_manager = find_space_manager(managers, direct_address)
+  if direct_address is Some(_) && direct_manager is None {
+    raise InvalidField("raw free-space manager address is unresolved")
+  }
+  let direct_section_type = space_manager_section_type(
+    info, raw_space_manager_slot,
+  )
+  let direct_maximum = match direct_manager {
+    Some(manager) => {
+      guard space_manager_has_valid_sections(
+        manager, direct_section_type, page_size,
+      ) else {
+        raise UnsupportedFeature(
+          "raw space reuse requires manager-local sections without ghosts",
+        )
+      }
+      self.space_manager_maximum(manager)
+    }
+    None => space_manager_maximum_size(self.superblock.length_size)
+  }
+  let large_address = large_raw_space_manager_address(info, offset_size)
+  let large_manager = find_space_manager(managers, large_address)
+  if large_address is Some(_) && large_manager is None {
+    raise InvalidField("large raw free-space manager address is unresolved")
+  }
+  let large_maximum = match large_manager {
+    Some(manager) => {
+      guard space_manager_has_valid_sections(manager, 2, page_size) else {
+        raise UnsupportedFeature(
+          "large raw space reuse requires manager-local sections without ghosts",
+        )
+      }
+      self.space_manager_maximum(manager)
+    }
+    None => space_manager_maximum_size(self.superblock.length_size)
+  }
+  {
+    info,
+    page_size,
+    threshold: info.threshold,
+    all_managers: managers,
+    direct_manager,
+    direct_maximum,
+    direct_sections: match direct_manager {
+      Some(manager) => manager.sections.copy()
+      None => []
+    },
+    direct_changed: false,
+    large_manager,
+    large_maximum,
+    large_sections: match large_manager {
+      Some(manager) => manager.sections.copy()
+      None => []
+    },
+    large_changed: false,
+  }
+}
+
+///|
+fn RawSpaceState::add_direct_section(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  let section_type = space_manager_section_type(
+    self.info,
+    raw_space_manager_slot,
+  )
+  let sections = self.direct_sections.copy()
+  sections.push({ address, size, section_type, })
+  self.direct_sections = space_coalesce_class(
+    sections,
+    self.direct_maximum,
+    section_type,
+    self.page_size,
+  )
+  self.direct_changed = true
+}
+
+///|
+fn RawSpaceState::add_large_section(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  let sections = self.large_sections.copy()
+  sections.push({ address, size, section_type: 2, })
+  self.large_sections = space_coalesce_class(
+    sections,
+    self.large_maximum,
+    2,
+    self.page_size,
+  )
+  self.large_changed = true
+}
+
+///|
+fn RawSpaceState::add_small_section(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  let sections = self.direct_sections.copy()
+  sections.push({ address, size, section_type: 1, })
+  let normalized = space_coalesce_class(
+    sections,
+    self.direct_maximum,
+    1,
+    self.page_size,
+  )
+  let remaining : Array[Hdf5FreeSection] = []
+  let complete_pages : Array[Hdf5FreeSection] = []
+  for section in normalized {
+    guard section.size <= self.page_size else {
+      raise InvalidField("small free-space section crosses a page boundary")
+    }
+    if section.size == self.page_size {
+      complete_pages.push({
+        address: section.address,
+        size: section.size,
+        section_type: 2,
+      })
+    } else {
+      remaining.push(section)
+    }
+  }
+  self.direct_sections = remaining
+  self.direct_changed = true
+  if !complete_pages.is_empty() {
+    let large = self.large_sections.copy()
+    for section in complete_pages {
+      large.push(section)
+    }
+    self.large_sections = space_coalesce_class(
+      large,
+      self.large_maximum,
+      2,
+      self.page_size,
+    )
+    self.large_changed = true
+  }
+}
+
+///|
+fn RawSpaceState::release(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  guard size > 0UL && address <= 0xFFFFFFFFFFFFFFFFUL - size else {
+    raise InvalidField("invalid released raw-data region")
+  }
+  if self.page_size == 0UL {
+    self.add_direct_section(address, size)
+  } else if size >= self.page_size {
+    self.add_large_section(address, size)
+  } else {
+    self.add_small_section(address, size)
+  }
+}
+
+///|
+fn RawSpaceState::allocate_direct(
+  self : RawSpaceState,
+  size : UInt64,
+  alignment : UInt64,
+) -> UInt64? raise Hdf5Error {
+  let section_type = space_manager_section_type(
+    self.info,
+    raw_space_manager_slot,
+  )
+  let (address, remaining) = match
+    space_allocate_class(self.direct_sections, size, alignment, section_type) {
+    Some(result) => result
+    None => return None
+  }
+  self.direct_sections = remaining
+  self.direct_changed = true
+  Some(address)
+}
+
+///|
+fn RawSpaceState::allocate_page(
+  self : RawSpaceState,
+  size : UInt64,
+  alignment : UInt64,
+) -> UInt64? raise Hdf5Error {
+  guard self.page_size > 0UL && size < self.page_size else {
+    raise InvalidField("invalid paged small allocation")
+  }
+  let page_alignment = if alignment > self.page_size {
+    alignment
+  } else {
+    self.page_size
+  }
+  let (page, remaining) = match
+    space_allocate_class(self.large_sections, self.page_size, page_alignment, 2) {
+    Some(result) => result
+    None => return None
+  }
+  self.large_sections = remaining
+  self.large_changed = true
+  self.add_small_section(page + size, self.page_size - size)
+  Some(page)
+}
+
+///|
+fn RawSpaceState::allocate(
+  self : RawSpaceState,
+  size : UInt64,
+  alignment : UInt64,
+) -> UInt64? raise Hdf5Error {
+  guard size > 0UL else { return None }
+  if self.page_size == 0UL {
+    return self.allocate_direct(size, alignment)
+  }
+  if size < self.page_size {
+    if self.allocate_direct(size, alignment) is Some(address) {
+      return Some(address)
+    }
+    return self.allocate_page(size, alignment)
+  }
+  let large_alignment = if alignment > self.page_size {
+    alignment
+  } else {
+    self.page_size
+  }
+  let (address, remaining) = match
+    space_allocate_class(self.large_sections, size, large_alignment, 2) {
+    Some(result) => result
+    None => return None
+  }
+  self.large_sections = remaining
+  self.large_changed = true
+  Some(address)
+}
+
+///|
+fn RawSpaceState::has_backing_space(self : RawSpaceState) -> Bool {
+  self.direct_manager is Some(_) ||
+  self.large_manager is Some(_) ||
+  !self.direct_sections.is_empty() ||
+  !self.large_sections.is_empty()
+}
+
+///|
+fn RawSpaceState::reset(self : RawSpaceState) -> Unit {
+  self.direct_sections = match self.direct_manager {
+    Some(manager) => manager.sections.copy()
+    None => []
+  }
+  self.large_sections = match self.large_manager {
+    Some(manager) => manager.sections.copy()
+    None => []
+  }
+  self.direct_changed = false
+  self.large_changed = false
+}
+
+///|
+fn Hdf5File::commit_raw_space_state(
+  self : Hdf5File,
+  state : RawSpaceState,
+  output : FixedArray[Byte],
+  tail : @buffer.Buffer,
+) -> Unit raise Hdf5Error {
+  let direct_type = space_manager_section_type(
+    state.info,
+    raw_space_manager_slot,
+  )
+  let direct = space_coalesce_class(
+    state.direct_sections,
+    state.direct_maximum,
+    direct_type,
+    state.page_size,
+  ).filter(section => section.size >= state.threshold)
+  match state.direct_manager {
+    Some(manager) =>
+      if state.direct_changed {
+        self.write_space_sections(manager, direct, output, tail)
+      }
+    None =>
+      if !direct.is_empty() {
+        self.create_space_manager(
+          state.info,
+          raw_space_manager_slot,
+          direct_type,
+          direct,
+          output,
+          tail,
+        )
+      }
+  }
+  if state.page_size > 0UL {
+    let large = space_coalesce_class(
+      state.large_sections,
+      state.large_maximum,
+      2,
+      state.page_size,
+    ).filter(section => section.size >= state.threshold)
+    match state.large_manager {
+      Some(manager) =>
+        if state.large_changed {
+          self.write_space_sections(manager, large, output, tail)
+        }
+      None =>
+        if !large.is_empty() {
+          self.create_space_manager(
+            state.info,
+            paged_large_space_manager_slot,
+            2,
+            large,
+            output,
+            tail,
+          )
+        }
+    }
+  }
+}
+
+///|
 fn Hdf5File::reuse_contiguous_space(
   self : Hdf5File,
   payload : Bytes,
@@ -441,33 +899,12 @@ fn Hdf5File::reuse_contiguous_space(
     return None
   }
   let info = match self.file_space_info() {
-    Some(info) if info.strategy == FsmAggregate && info.persistent => info
+    Some(info) if supports_persisted_raw_space(info) => info
     _ => return None
   }
-  let managers = self.free_space_managers()
-  let address = match
-    raw_space_manager_address(info, self.superblock.offset_size) {
-    Some(address) => address
-    None => return None
-  }
-  let mut found : Hdf5FreeSpaceManager? = None
-  for manager in managers {
-    if manager.address == address {
-      found = Some(manager)
-    }
-  }
-  let manager = match found {
-    Some(manager) => manager
-    None => return None
-  }
-  guard manager.ghost_sections == 0UL &&
-    manager.sections.all(section => section.section_type == 0) else {
-    raise UnsupportedFeature(
-      "raw space reuse requires simple sections without ghosts",
-    )
-  }
+  let state = self.raw_space_state(info)
   if released is Some(live) {
-    guard !managers.any(item => {
+    guard !state.all_managers.any(item => {
       item.sections.any(section => {
         section.address < live.address + live.size &&
         live.address < section.address + section.size
@@ -476,25 +913,15 @@ fn Hdf5File::reuse_contiguous_space(
       raise InvalidField("live dataset storage overlaps recorded free space")
     }
   }
-  let (destination, remaining) = match
-    space_allocate(manager.sections, payload.length().to_uint64(), alignment) {
-    Some(result) => result
+  let destination = match
+    state.allocate(payload.length().to_uint64(), alignment) {
+    Some(address) => address
     None => return None
   }
   if released is Some(section) {
-    remaining.push(section)
+    state.release(section.address, section.size)
   }
-  let start = address_to_offset(manager.address, self.superblock.base_address)
-  let maximum = read_uint_at(
-    self.bytes,
-    start + 14 + 4 * self.superblock.length_size,
-    self.superblock.length_size,
-    true,
-  )
-  let sections = space_coalesce(remaining, maximum).filter(section => {
-    section.size >= info.threshold
-  })
-  self.write_space_sections(manager, sections, output, tail)
+  self.commit_raw_space_state(state, output, tail)
   let absolute = address_to_offset(destination, self.superblock.base_address)
   output.blit_from_bytes(absolute, payload, 0, payload.length())
   Some(absolute.to_uint64())
@@ -565,19 +992,19 @@ pub fn Hdf5File::relocate_dataset_storage(
     Some(offset) => offset
     None => {
       let info = match self.file_space_info() {
-        Some(info) if info.strategy == FsmAggregate && info.persistent => info
+        Some(info) if supports_persisted_raw_space(info) => info
         _ =>
           raise UnsupportedFeature(
             "no suitable persisted aggregate raw-data free section",
           )
       }
-      guard raw_space_manager_address(info, self.superblock.offset_size) is None else {
+      let raw = self.raw_space_state(info)
+      guard !raw.has_backing_space() else {
         raise UnsupportedFeature(
           "no suitable persisted aggregate raw-data free section",
         )
       }
-      let managers = self.free_space_managers()
-      guard !managers.any(manager => {
+      guard !raw.all_managers.any(manager => {
         manager.sections.any(section => {
           released.address < section.address + section.size &&
           section.address < released.address + released.size
@@ -592,13 +1019,8 @@ pub fn Hdf5File::relocate_dataset_storage(
         alignment,
         "relocate contiguous storage",
       )
-      let sections = space_coalesce(
-        [released],
-        space_manager_maximum_size(self.superblock.length_size),
-      ).filter(section => section.size >= info.threshold)
-      if !sections.is_empty() {
-        self.create_raw_space_manager(sections, output, tail)
-      }
+      raw.release(released.address, released.size)
+      self.commit_raw_space_state(raw, output, tail)
       absolute
     }
   }

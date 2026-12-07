@@ -81,27 +81,10 @@ fn Hdf5File::prepare_deleted_storage(
     return None
   }
   let info = match self.file_space_info() {
-    Some(info) if info.strategy == FsmAggregate && info.persistent => info
+    Some(info) if supports_persisted_raw_space(info) => info
     _ => return None
   }
-  let managers = self.free_space_managers()
-  let raw_address = raw_space_manager_address(info, self.superblock.offset_size)
-  let mut found : Hdf5FreeSpaceManager? = None
-  for manager in managers {
-    if raw_address is Some(address) && manager.address == address {
-      found = Some(manager)
-    }
-  }
-  if raw_address is Some(_) && found is None {
-    raise InvalidField("raw free-space manager address is unresolved")
-  }
-  let manager = match found {
-    Some(manager) if manager.ghost_sections == 0UL &&
-      manager.sections.all(section => section.section_type == 0) =>
-      Some(manager)
-    Some(_) => return None
-    None => None
-  }
+  let raw = self.raw_space_state(info)
   let header = self.object_header_at(target.address)
   let metadata = read_dataset_metadata(
     header,
@@ -155,31 +138,13 @@ fn Hdf5File::prepare_deleted_storage(
       }
     }
   }
-  let (maximum, remaining) = match manager {
-    Some(manager) => {
-      let start = address_to_offset(
-        manager.address,
-        self.superblock.base_address,
-      )
-      (
-        read_uint_at(
-          self.bytes,
-          start + 14 + 4 * self.superblock.length_size,
-          self.superblock.length_size,
-          true,
-        ),
-        manager.sections.copy(),
-      )
-    }
-    None => (space_manager_maximum_size(self.superblock.length_size), [])
-  }
-  space_coalesce(released, maximum) |> ignore
+  space_validate_regions(released)
   for section in released {
     guard section.size <= 0x7FFFFFFFUL else {
       raise InvalidField("deleted dataset storage is too large")
     }
     self.space_read(section.address, section.size.to_int()) |> ignore
-    guard !managers.any(item => {
+    guard !raw.all_managers.any(item => {
       item.sections.any(free => {
         section.address < free.address + free.size &&
         free.address < section.address + section.size
@@ -188,12 +153,8 @@ fn Hdf5File::prepare_deleted_storage(
       raise InvalidField("deleted dataset storage overlaps recorded free space")
     }
   }
-  Some({
-    manager,
-    threshold: info.threshold,
-    maximum,
-    remaining,
-    released,
-    changed: true,
-  })
+  for section in released {
+    raw.release(section.address, section.size)
+  }
+  Some({ raw, changed: true, })
 }

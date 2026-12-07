@@ -109,6 +109,51 @@ test "filtered chunk growth reuses reserve and shrink returns unused bytes acros
 }
 
 ///|
+test "paged filtered chunk patches recycle small and large sections" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_chunks_page.h5"),
+  )
+  let initial_free = allocation_free_total(file)
+  let initial_stored = patch_space_stored(file, "/filtered")
+  let noise = patch_space_noise(4096)
+  let grown = Hdf5File::parse(
+    file.patch_dataset_values("/filtered", Int32Values(noise)),
+  )
+  assert_eq(
+    integer_values(grown.read_dataset("/filtered")),
+    noise.map(value => value.to_int64()),
+  )
+  let grown_stored = patch_space_stored(grown, "/filtered")
+  assert_true(grown_stored > initial_stored)
+  assert_eq(
+    allocation_free_total(grown),
+    initial_free + initial_stored - grown_stored,
+  )
+  let shrunk = Hdf5File::parse(
+    grown.patch_dataset_values("/filtered", Int32Values(Array::make(4096, 42))),
+  )
+  assert_eq(
+    integer_values(shrunk.read_dataset("/filtered")),
+    Array::make(4096, 42L),
+  )
+  assert_eq(
+    allocation_free_total(shrunk),
+    initial_free + initial_stored - patch_space_stored(shrunk, "/filtered"),
+  )
+  let repeated = Hdf5File::parse(
+    shrunk.patch_dataset_values("/filtered", Int32Values(noise)),
+  )
+  assert_eq(
+    integer_values(repeated.read_dataset("/filtered")),
+    noise.map(value => value.to_int64()),
+  )
+  assert_eq(
+    allocation_free_total(repeated),
+    initial_free + initial_stored - patch_space_stored(repeated, "/filtered"),
+  )
+}
+
+///|
 test "chunk growth appends when reserve is insufficient but returns old storage" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(1)

@@ -2,8 +2,9 @@
 
 The [compatibility matrix](compatibility.md) defines the HDF5 1.14.6 subset.
 This release audits the changes since 0.4.3: persistent raw-space reserves,
-chunk relocation/reuse and conservative deletion/shrink reclamation, partial
-resize semantics and dense/shared metadata continued writes.
+paged small/large manager routing, chunk relocation/reuse and conservative
+deletion/shrink reclamation, partial resize semantics and dense/shared metadata
+continued writes.
 [Readiness](1.0-readiness.md) records the separate 1.0 gates.
 
 ## Data and editing safety
@@ -44,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 585 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 589 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -174,8 +175,14 @@ checksums. Relocation appends the selected payload or chunks at an aligned tail
 when no manager exists, then registers the previous storage.
 `verify_free_space_manager_creation.py` covers 4-/8-byte addresses, filtered and
 unfiltered chunks, user blocks, shrink, deletion, relocation, regrowth and HDF5
-continued writes. The suite is now 585 tests per target. The registry remains
-at 0.4.4; no publication accompanies this work.
+continued writes. Persistent raw-space handling also resolves the paged DRAW
+manager at slot 2 and the generic large manager at slot 6. Sub-page requests
+prefer DRAW, carve aligned pages from the large manager, and promote completed
+released pages back. Tests cover HDF5-generated contiguous and chunked paged
+files, raw byte/mask preservation, repeated relocation, patch growth/shrink,
+conservative deletion, total-free-space preservation and HDF5 continued writes.
+The suite is now 589 tests per target. The registry remains at 0.4.4; no
+publication accompanies this work.
 
 ## Migration and retained boundaries
 
@@ -186,8 +193,9 @@ recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve` is an additive writer option.
 
-SWMR, MPI/parallel output, non-seekable sinks, paged allocation, whole-file
-compaction and general heap/index garbage collection remain outside this
-subset. Malformed-input detection is not exhaustive, and recorded free sections
-are not a liveness proof for arbitrary corrupt files. Memory, datatype and
-mapping limits are stated in the compatibility matrix and design document.
+SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
+allocator, whole-file compaction and general heap/index garbage collection
+remain outside this subset. Malformed-input detection is not exhaustive, and
+recorded free sections are not a liveness proof for arbitrary corrupt files.
+Memory, datatype and mapping limits are stated in the compatibility matrix and
+design document.

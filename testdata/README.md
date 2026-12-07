@@ -126,7 +126,7 @@ verifies the committed files.
 | `shared_messages.h5` | SOHM table/indexes/heaps, reserved indexes, field, fill and filter-pipeline sharing, dense shared records and committed targets |
 | `external_storage*.h5`, `external_storage_*.bin` | Multi-file/offset/unaligned raw-data slots and 4-byte-address storage |
 | `vlen_fills.h5` | Default/custom variable-length string fills from producer files |
-| `free_space_*.h5` | Persistent aggregate/paged managers, transient policies, 4-byte addresses, user blocks and a file with no raw-data manager |
+| `free_space_*.h5` | Persistent aggregate/paged managers, paged contiguous and chunked relocation/patch/deletion, transient policies, 4-byte addresses, user blocks and a file with no raw-data manager |
 | `hard_links.h5` | Named hard-link aliases and ancestor-cycle traversal |
 | `symbol_table.h5`, `symbol_table_32.h5` | Empty/compact/dense symbol-table groups, hard/soft links, nested groups and 8/8 plus mixed 4-byte-address/8-byte-length layouts |
 | `netcdf4_1_7_5.h5` | netCDF group, dimension, chunk, filter, UTF-8 and reference-attribute structures |

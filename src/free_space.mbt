@@ -31,22 +31,109 @@ pub(all) struct Hdf5FileSpaceInfo {
 pub extend Hdf5FileSpaceInfo with @debug.Debug::{to_repr}
 
 ///|
-/// Returns the persisted raw-data manager address. Non-paged file-space
-/// messages store six or twelve manager slots in H5F_mem_t order, with DRAW at
-/// index 2. Undefined slots have no manager yet.
-fn raw_space_manager_address(
+let raw_space_manager_slot : Int32 = 2
+
+///|
+let paged_large_space_manager_slot : Int32 = 6
+
+///|
+/// Returns one persisted manager address. File-space messages store six or
+/// twelve manager slots in H5F_mem_t / H5F_mem_page_t order. Undefined slots
+/// have no manager yet.
+fn space_manager_address(
   info : Hdf5FileSpaceInfo,
+  slot : Int32,
   offset_size : Int32,
 ) -> UInt64? {
-  if info.manager_addresses.length() <= 2 {
+  if slot < 0 || slot >= info.manager_addresses.length() {
     return None
   }
-  let address = info.manager_addresses[2]
+  let address = info.manager_addresses[slot]
   if address == btree_v1_undefined_address(offset_size) {
     None
   } else {
     Some(address)
   }
+}
+
+///|
+/// Returns the persisted DRAW manager address. In a paged file this is the
+/// manager for small raw-data allocations.
+fn raw_space_manager_address(
+  info : Hdf5FileSpaceInfo,
+  offset_size : Int32,
+) -> UInt64? {
+  space_manager_address(info, raw_space_manager_slot, offset_size)
+}
+
+///|
+/// Returns the generic large manager used by paged aggregation. It handles raw
+/// allocations of at least one page.
+fn large_raw_space_manager_address(
+  info : Hdf5FileSpaceInfo,
+  offset_size : Int32,
+) -> UInt64? {
+  if info.strategy != Paged || !info.persistent {
+    return None
+  }
+  space_manager_address(info, paged_large_space_manager_slot, offset_size)
+}
+
+///|
+fn supports_persisted_raw_space(info : Hdf5FileSpaceInfo) -> Bool {
+  info.persistent && (info.strategy == FsmAggregate || info.strategy == Paged)
+}
+
+///|
+fn can_create_space_manager(info : Hdf5FileSpaceInfo, slot : Int32) -> Bool {
+  guard info.persistent else { return false }
+  match info.strategy {
+    FsmAggregate => slot == raw_space_manager_slot
+    Paged =>
+      slot == raw_space_manager_slot || slot == paged_large_space_manager_slot
+    _ => false
+  }
+}
+
+///|
+fn file_space_page_size(info : Hdf5FileSpaceInfo) -> UInt64 {
+  if info.strategy == Paged && info.persistent {
+    info.page_size
+  } else {
+    0UL
+  }
+}
+
+///|
+fn space_manager_section_type(info : Hdf5FileSpaceInfo, slot : Int32) -> Int32 {
+  if info.strategy != Paged || !info.persistent {
+    0
+  } else if slot == paged_large_space_manager_slot {
+    2
+  } else {
+    1
+  }
+}
+
+///|
+fn space_manager_has_valid_sections(
+  manager : Hdf5FreeSpaceManager,
+  section_type : Int32,
+  page_size : UInt64,
+) -> Bool {
+  manager.ghost_sections == 0UL &&
+  manager.sections.all(section => {
+    section.size > 0UL &&
+    section.section_type == section_type &&
+    (
+      section_type != 1 ||
+      (
+        section.size < page_size &&
+        section.address / page_size ==
+        (section.address + section.size - 1UL) / page_size
+      )
+    )
+  })
 }
 
 ///|

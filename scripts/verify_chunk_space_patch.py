@@ -79,6 +79,8 @@ def verify() -> None:
                 handle.create_dataset("keep", data=np.arange(16))
                 del handle["hole"]
             exercise(source, temporary / f"legacy-{width}-patched.h5", "chunks")
+        paged = ROOT / "testdata" / "free_space_chunks_page.h5"
+        exercise(paged, temporary / "paged-filtered-patched.h5", "filtered")
     print("Verified automatic chunk reuse, shrink reclamation and HDF5 1.14.6 continued writes")
 
 

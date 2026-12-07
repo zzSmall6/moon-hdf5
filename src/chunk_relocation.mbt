@@ -12,33 +12,13 @@ fn Hdf5File::relocate_chunk_storage(
     )
   }
   let info = match self.file_space_info() {
-    Some(info) if info.strategy == FsmAggregate && info.persistent => info
+    Some(info) if supports_persisted_raw_space(info) => info
     _ =>
       raise UnsupportedFeature(
         "chunk relocation requires persistent aggregate free space",
       )
   }
-  let managers = self.free_space_managers()
-  let raw_address = raw_space_manager_address(info, self.superblock.offset_size)
-  let mut raw_manager : Hdf5FreeSpaceManager? = None
-  for manager in managers {
-    if raw_address is Some(address) && manager.address == address {
-      raw_manager = Some(manager)
-    }
-  }
-  if raw_address is Some(_) && raw_manager is None {
-    raise InvalidField("raw free-space manager address is unresolved")
-  }
-  let manager = match raw_manager {
-    Some(manager) if manager.ghost_sections == 0UL &&
-      manager.sections.all(section => section.section_type == 0) =>
-      Some(manager)
-    Some(_) =>
-      raise UnsupportedFeature(
-        "chunk relocation requires simple sections without ghosts",
-      )
-    None => None
-  }
+  let state = self.raw_space_state(info)
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
@@ -84,22 +64,7 @@ fn Hdf5File::relocate_chunk_storage(
     size: record.size,
     section_type: 0,
   })
-  let maximum = match manager {
-    Some(manager) => {
-      let manager_start = address_to_offset(
-        manager.address,
-        self.superblock.base_address,
-      )
-      read_uint_at(
-        self.bytes,
-        manager_start + 14 + 4 * self.superblock.length_size,
-        self.superblock.length_size,
-        true,
-      )
-    }
-    None => space_manager_maximum_size(self.superblock.length_size)
-  }
-  space_coalesce(live, maximum) |> ignore
+  space_validate_regions(live)
   for record in allocated {
     guard record.address_offset >= 0 &&
       record.address_width > 0 &&
@@ -110,7 +75,7 @@ fn Hdf5File::relocate_chunk_storage(
       )
     }
     self.space_read(record.address, record.size.to_int()) |> ignore
-    guard !managers.any(item => {
+    guard !state.all_managers.any(item => {
       item.sections.any(section => {
         section.address < record.address + record.size &&
         record.address < section.address + section.size
@@ -122,55 +87,42 @@ fn Hdf5File::relocate_chunk_storage(
   let output = self.bytes.to_fixedarray()
   let tail = @buffer.Buffer::Buffer()
   let destinations : Array[UInt64] = []
-  match manager {
-    Some(manager) => {
-      let mut remaining = manager.sections.copy()
-      for record in allocated {
-        let (address, rest) = match
-          space_allocate(remaining, record.size, alignment) {
-          Some(result) => result
-          None =>
-            raise UnsupportedFeature(
-              "insufficient persisted free space to relocate all chunks",
-            )
-        }
+  let appended : Array[Bool] = []
+  for record in allocated {
+    match state.allocate(record.size, alignment) {
+      Some(address) => {
         destinations.push(address)
-        remaining = rest
+        appended.push(false)
       }
-      for section in live {
-        remaining.push(section)
-      }
-      let sections = space_coalesce(remaining, maximum).filter(section => {
-        section.size >= info.threshold
-      })
-      self.write_space_sections(manager, sections, output, tail)
-    }
-    None => {
-      for record in allocated {
-        let payload = self.space_read(record.address, record.size.to_int())
-        let offset = append_aligned_bytes_to_tail_with_alignment(
-          tail,
-          self.bytes.length(),
-          payload,
-          alignment,
-          "relocate a chunk",
-        )
-        destinations.push(
-          file_offset_to_stored_address(offset, self.superblock.base_address),
-        )
-      }
-      let sections = space_coalesce(live, maximum).filter(section => {
-        section.size >= info.threshold
-      })
-      if !sections.is_empty() {
-        self.create_raw_space_manager(sections, output, tail)
-      }
+      None =>
+        if state.has_backing_space() {
+          raise UnsupportedFeature(
+            "insufficient persisted free space to relocate all chunks",
+          )
+        } else {
+          let payload = self.space_read(record.address, record.size.to_int())
+          let offset = append_aligned_bytes_to_tail_with_alignment(
+            tail,
+            self.bytes.length(),
+            payload,
+            alignment,
+            "relocate a chunk",
+          )
+          destinations.push(
+            file_offset_to_stored_address(offset, self.superblock.base_address),
+          )
+          appended.push(true)
+        }
     }
   }
+  for section in live {
+    state.release(section.address, section.size)
+  }
+  self.commit_raw_space_state(state, output, tail)
   let checksums : Array[(Int32, Int32)] = []
   for index in 0..<allocated.length() {
     let record = allocated[index]
-    if manager is Some(_) {
+    if !appended[index] {
       let payload = self.space_read(record.address, record.size.to_int())
       let destination = address_to_offset(
         destinations[index],

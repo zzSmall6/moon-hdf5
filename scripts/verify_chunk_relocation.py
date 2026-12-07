@@ -89,6 +89,9 @@ def verify() -> None:
                 del handle["hole"]
             for dataset in ("chunks", "sparse"):
                 verify_pair(source, temporary / f"legacy-{widths[0]}-{dataset}.h5", dataset)
+        paged = ROOT / "testdata" / "free_space_chunks_page.h5"
+        for dataset in ("chunked", "filtered"):
+            verify_pair(paged, temporary / f"paged-{dataset}.h5", f"/{dataset}")
     print("Verified chunk relocation, raw bytes, masks and HDF5 1.14.6 continued writes")
 
 

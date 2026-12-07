@@ -96,7 +96,7 @@ def verify() -> None:
                     np.testing.assert_array_equal(handle["target"][:], np.full(512, 42))
                     np.testing.assert_array_equal(handle["second"][:], np.full(512, 7))
                     np.testing.assert_array_equal(handle["chunks"][:], [1, 2, 3, 4])
-        for name in ("fsm", "width4"):
+        for name in ("fsm", "width4", "page", "mixed"):
             source = ROOT / "testdata" / f"free_space_{name}.h5"
             destination = temporary / f"{name}.h5"
             with h5py.File(source, "r") as original:

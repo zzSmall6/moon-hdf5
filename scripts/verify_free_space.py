@@ -23,7 +23,7 @@ def verify() -> None:
                             ctypes.POINTER(Section)]
     get_sections.restype = ctypes.c_ssize_t
     paths = sorted((ROOT / "testdata").glob("free_space_*.h5"))
-    assert len(paths) == 9
+    assert len(paths) == 10
     result = subprocess.run(
         ["moon", "run", "src/cmd/free_space_demo", "--target", "native", "--",
          *map(str, paths)], cwd=ROOT, check=True, capture_output=True, text=True,

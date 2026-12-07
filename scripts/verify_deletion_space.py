@@ -81,6 +81,30 @@ def verify() -> None:
         with h5py.File(output, "r") as handle:
             np.testing.assert_array_equal(handle["replacement"][:], np.arange(512))
             np.testing.assert_array_equal(handle["second"][:], np.full(512, 7))
+        paged = ROOT / "testdata" / "free_space_chunks_page.h5"
+        current = paged
+        with h5py.File(paged, "r") as handle:
+            expected = handle.id.get_freespace()
+            increments = {
+                "/chunked": sum(handle["chunked"].id.get_chunk_info(index).size
+                                for index in range(handle["chunked"].id.get_num_chunks())),
+                "/filtered": sum(handle["filtered"].id.get_chunk_info(index).size
+                                 for index in range(handle["filtered"].id.get_num_chunks())),
+                "/large": handle["large"].nbytes,
+                "/keep": handle["keep"].nbytes,
+            }
+        for index, (dataset, increment) in enumerate(increments.items()):
+            output = temporary / f"paged-deleted-{index}.h5"
+            edit("delete", current, dataset, output)
+            expected += increment
+            with h5py.File(output, "r") as handle:
+                assert handle.id.get_freespace() == expected
+                assert sum(size for _, size in sections(handle)) == expected
+            current = output
+        with h5py.File(current, "r+") as handle:
+            handle["edits"].create_dataset("new", data=np.arange(512, dtype="<i4"))
+        with h5py.File(current, "r") as handle:
+            np.testing.assert_array_equal(handle["edits/new"][:], np.arange(512))
     print("Verified dataset deletion reclamation, hard links and reference protection with HDF5 1.14.6")
 
 

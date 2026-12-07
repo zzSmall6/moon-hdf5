@@ -301,3 +301,51 @@ test "chunk relocation creates a raw manager when none is installed" {
     _ => abort("expected repeatedly relocated integers")
   }
 }
+
+///|
+test "paged chunk relocation preserves raw records and free totals" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_chunks_page.h5"),
+  )
+  let info = file.file_space_info().unwrap()
+  assert_true(info.strategy == Paged && info.persistent)
+  assert_eq(info.page_size, 4096UL)
+  let total = allocation_free_total(file)
+  let expected = Array::makei(4096, index => index.to_int64())
+  for path in ["/chunked", "/filtered"] {
+    let before = relocation_chunk_records(file, path)
+    assert_true(before.length() > 0)
+    let moved = Hdf5File::parse(
+      file.relocate_dataset_storage(path) catch {
+        error => abort(path + " paged relocation: " + error.message())
+      },
+    )
+    assert_eq(allocation_free_total(moved), total)
+    let after = relocation_chunk_records(moved, path)
+    assert_eq(after.length(), before.length())
+    for index in 0..<before.length() {
+      assert_true(before[index].address != after[index].address)
+      assert_eq(after[index].address % 8UL, 0UL)
+      assert_eq(after[index].size, before[index].size)
+      assert_eq(after[index].mask, before[index].mask)
+      assert_eq(
+        file.space_read(before[index].address, before[index].size.to_int()),
+        moved.space_read(after[index].address, after[index].size.to_int()),
+      )
+    }
+    match moved.read_dataset(path).values {
+      Integers(values) => assert_eq(values, expected)
+      _ => abort("expected paged relocated integers")
+    }
+    let repeated = Hdf5File::parse(
+      moved.relocate_dataset_storage(path) catch {
+        error => abort(path + " repeated paged relocation: " + error.message())
+      },
+    )
+    assert_eq(allocation_free_total(repeated), total)
+    match repeated.read_dataset(path).values {
+      Integers(values) => assert_eq(values, expected)
+      _ => abort("expected repeatedly relocated paged integers")
+    }
+  }
+}

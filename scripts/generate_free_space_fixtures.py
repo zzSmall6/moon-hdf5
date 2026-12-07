@@ -19,6 +19,48 @@ CASES = (
 )
 
 
+def generate_paged_chunk_file() -> None:
+    path = ROOT / "testdata" / "free_space_chunks_page.h5"
+    fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
+    fcpl.set_file_space_strategy(h5py.h5f.FSPACE_STRATEGY_PAGE, True, 1)
+    fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
+    fapl.set_libver_bounds(h5py.h5f.LIBVER_LATEST, h5py.h5f.LIBVER_LATEST)
+    fid = h5py.h5f.create(bytes(path), h5py.h5f.ACC_TRUNC, fcpl=fcpl, fapl=fapl)
+    with h5py.File(fid) as handle:
+        handle.create_dataset("donor", data=np.arange(8192, dtype="<i4"))
+        handle.create_group("edits")
+        values = np.arange(4096, dtype="<i4").reshape(64, 64)
+        handle.create_dataset(
+            "chunked",
+            shape=(64, 64),
+            chunks=(8, 8),
+            dtype="<i4",
+            data=values,
+            track_times=False,
+        )
+        handle.create_dataset(
+            "filtered",
+            shape=(64, 64),
+            chunks=(8, 8),
+            dtype="<i4",
+            data=values,
+            compression="gzip",
+            compression_opts=4,
+            track_times=False,
+        )
+        handle.create_dataset(
+            "large",
+            data=np.arange(1024, dtype="<i4"),
+            track_times=False,
+        )
+        handle.create_dataset(
+            "keep",
+            data=np.arange(64, dtype="<i4"),
+            track_times=False,
+        )
+        del handle["donor"]
+
+
 def generate_single_manager_file() -> None:
     path = ROOT / "testdata" / "free_space_single.h5"
     fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
@@ -66,6 +108,7 @@ def generate() -> None:
         with h5py.File(path, "r") as handle:
             print(path.name, handle.id.get_freespace(), path.stat().st_size)
     generate_single_manager_file()
+    generate_paged_chunk_file()
 
 
 if __name__ == "__main__":

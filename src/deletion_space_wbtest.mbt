@@ -167,3 +167,80 @@ test "vlen and group deletion retain storage while reference attributes block re
     8192UL,
   )
 }
+
+///|
+test "paged deletion coalesces chunk pages and promotes completed pages" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/free_space_chunks_page.h5"),
+  )
+  let info = file.file_space_info().unwrap()
+  assert_true(info.strategy == Paged && info.persistent)
+  let free = allocation_free_total(file)
+  let chunk_records = relocation_chunk_records(file, "/chunked")
+  let chunked = patch_space_stored(file, "/chunked")
+  let filtered = patch_space_stored(file, "/filtered")
+  let large = file.read_dataset_metadata("/large").layout
+  let after_chunked = Hdf5File::parse(file.delete_object("/chunked"))
+  assert_eq(allocation_free_total(after_chunked), free + chunked)
+  let chunk_managers = after_chunked.free_space_managers()
+  for record in chunk_records {
+    assert_true(
+      chunk_managers.any(manager => {
+        manager.sections.any(section => {
+          section.address <= record.address &&
+          record.address + record.size <= section.address + section.size
+        })
+      }),
+    )
+  }
+  assert_true(
+    chunk_managers.any(manager => {
+      manager.sections.any(section => {
+        section.section_type == 2 && section.size >= 4096UL
+      })
+    }),
+  )
+  let after_filtered = Hdf5File::parse(after_chunked.delete_object("/filtered"))
+  assert_eq(allocation_free_total(after_filtered), free + chunked + filtered)
+  let after_large = Hdf5File::parse(after_filtered.delete_object("/large"))
+  assert_eq(
+    allocation_free_total(after_large),
+    free + chunked + filtered + large.data_size,
+  )
+  assert_true(
+    after_large
+    .free_space_managers()
+    .any(manager => {
+      manager.sections.any(section => {
+        section.section_type == 2 &&
+        section.address <= large.data_address &&
+        large.data_address + large.data_size <= section.address + section.size
+      })
+    }),
+  )
+  assert_eq(
+    integer_values(after_large.read_dataset("/keep")),
+    Array::makei(64, index => index.to_int64()),
+  )
+  let keep = file.read_dataset_metadata("/keep").layout
+  let after_keep = Hdf5File::parse(after_large.delete_object("/keep"))
+  assert_eq(
+    allocation_free_total(after_keep),
+    free + chunked + filtered + large.data_size + keep.data_size,
+  )
+  assert_true(
+    after_keep
+    .free_space_managers()
+    .any(manager => {
+      manager.sections.any(section => {
+        section.address <= keep.data_address &&
+        keep.data_address + keep.data_size <= section.address + section.size
+      })
+    }),
+  )
+  let reopened = Hdf5File::parse(after_keep.add_group("/edits", "new"))
+  assert_eq(
+    allocation_free_total(reopened),
+    free + chunked + filtered + large.data_size + keep.data_size,
+  )
+}

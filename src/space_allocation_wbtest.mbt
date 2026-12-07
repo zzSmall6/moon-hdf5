@@ -29,41 +29,45 @@ test "simple free-space allocation splits aligns and selects best fit" {
     { address: 1UL, size: 100UL, section_type: 0, },
     { address: 201UL, size: 39UL, section_type: 0, },
   ]
-  let (address, rest) = space_allocate(sections, 16UL, 8UL).unwrap()
+  let (address, rest) = space_allocate_class(sections, 16UL, 8UL, -1).unwrap()
   assert_eq(address, 208UL)
   assert_eq(rest, [
     sections[0],
     { address: 201UL, size: 7UL, section_type: 0, },
     { address: 224UL, size: 16UL, section_type: 0, },
   ])
-  let (exact, remaining) = space_allocate([sections[1]], 39UL, 1UL).unwrap()
+  let (exact, remaining) = space_allocate_class([sections[1]], 39UL, 1UL, -1).unwrap()
   assert_eq(exact, 201UL)
   assert_eq(remaining.length(), 0)
-  assert_true(space_allocate(sections, 1000UL, 8UL) is None)
+  assert_true(space_allocate_class(sections, 1000UL, 8UL, -1) is None)
   assert_eq(sections[1].size, 39UL)
 }
 
 ///|
 test "free-space release merges neighbors and rejects overlaps and overflow" {
   assert_eq(
-    space_coalesce(
+    space_coalesce_class(
       [
         { address: 32UL, size: 16UL, section_type: 0, },
         { address: 0UL, size: 16UL, section_type: 0, },
         { address: 16UL, size: 16UL, section_type: 0, },
       ],
       100UL,
+      0,
+      0UL,
     ),
     [{ address: 0UL, size: 48UL, section_type: 0, }],
   )
   assert_true(
     try {
-      space_coalesce(
+      space_coalesce_class(
         [
           { address: 10UL, size: 20UL, section_type: 0, },
           { address: 20UL, size: 20UL, section_type: 0, },
         ],
         100UL,
+        0,
+        0UL,
       )
       |> ignore
       false
@@ -74,10 +78,11 @@ test "free-space release merges neighbors and rejects overlaps and overflow" {
   )
   assert_true(
     try {
-      space_allocate(
+      space_allocate_class(
         [{ address: 0xFFFFFFFFFFFFFFFFUL, size: 1UL, section_type: 0, }],
         1UL,
         8UL,
+        -1,
       )
       |> ignore
       false
@@ -88,7 +93,7 @@ test "free-space release merges neighbors and rejects overlaps and overflow" {
   )
   assert_true(
     try {
-      space_allocate([], 1UL, 3UL) |> ignore
+      space_allocate_class([], 1UL, 3UL, -1) |> ignore
       false
     } catch {
       InvalidArgument(_) => true
@@ -179,7 +184,7 @@ test "unallocated contiguous patch consumes persisted raw free space" {
 
 ///|
 test "relocation rejects unsupported strategies sources and alignment" {
-  for name in ["page", "transient", "none"] {
+  for name in ["transient", "none"] {
     let file = Hdf5File::parse(
       @fs.read_file_to_bytes("testdata/free_space_" + name + ".h5"),
     )
@@ -214,6 +219,38 @@ test "relocation rejects unsupported strategies sources and alignment" {
       _ => false
     },
   )
+}
+
+///|
+test "paged persistent managers support relocation without changing free totals" {
+  for name in ["page", "mixed", "userblock"] {
+    let file = Hdf5File::parse(
+      @fs.read_file_to_bytes("testdata/free_space_" + name + ".h5"),
+    )
+    let info = file.file_space_info().unwrap()
+    assert_true(info.strategy == Paged && info.persistent)
+    let before = file.read_dataset_metadata("/data_0").layout
+    let total = allocation_free_total(file)
+    let moved = Hdf5File::parse(
+      file.relocate_dataset_storage("/data_0") catch {
+        error => abort(name + " relocation: " + error.message())
+      },
+    )
+    let after = moved.read_dataset_metadata("/data_0").layout
+    assert_true(after.data_address != before.data_address)
+    assert_eq(allocation_free_total(moved), total)
+    match moved.read_dataset("/data_0").values {
+      Integers(values) =>
+        assert_eq(values, Array::makei(600, index => index.to_int64()))
+      _ => abort("expected relocated paged integers")
+    }
+    let repeated = Hdf5File::parse(moved.relocate_dataset_storage("/data_0"))
+    assert_eq(allocation_free_total(repeated), total)
+    match repeated.read_dataset("/data_0").values {
+      Integers(values) => assert_eq(values.length(), 600)
+      _ => abort("expected repeatedly relocated paged integers")
+    }
+  }
 }
 
 ///|

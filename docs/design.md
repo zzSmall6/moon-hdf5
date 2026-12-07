@@ -226,14 +226,20 @@ soft and external links remain unresolved.
 
 Metadata edits append bytes. Superseded object headers, heaps, symbol tables and
 indexes remain unreferenced. Contiguous allocation can reuse an existing
-persistent aggregate raw manager; `relocate_dataset_storage` also returns the
-old payload region. Allocation uses aligned best fit, preserves split remnants
-and coalesces adjacent simple sections. FSHD/FSSE counts, sizes and checksums are
-rewritten; serialized images retain their capacity or append when they grow.
-Empty managers clear their section allocation. Version-1 allocation boundaries
-are updated for subsequent HDF5 writes. Relocation creates a manager when its
-slot is undefined; ordinary reuse and paged allocation do not. The file is never
-shrunk. `set_file_space_reserve` explicitly creates a raw manager in new files:
+persistent aggregate or paged raw manager; `relocate_dataset_storage` also
+returns the old payload region. Non-paged allocation uses aligned best fit,
+preserves split remnants and coalesces adjacent simple sections. Paged files
+route sub-page storage through the DRAW manager and page-sized or larger storage
+through the generic large manager. Small allocation prefers DRAW, otherwise
+carves an aligned page from the large manager and keeps the remainder as a small
+section; a released complete page is promoted back to the large manager.
+FSHD/FSSE counts, sizes and checksums are rewritten; serialized images retain
+their capacity or append when they grow. Empty managers clear their section
+allocation. Version-1 allocation boundaries are updated for subsequent HDF5
+writes. Relocation creates a missing DRAW or large manager slot when released
+storage needs recording; ordinary allocation only updates installed managers.
+The file is never shrunk. `set_file_space_reserve` explicitly creates a raw
+manager in new files:
 output appends a zero-filled reserve, FSHD/FSSE metadata and a checksummed
 superblock extension. Allocation addresses remain relative to the user-block
 base. The reserve is optional and zero disables it.

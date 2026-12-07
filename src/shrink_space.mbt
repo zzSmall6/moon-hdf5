@@ -40,7 +40,7 @@ fn Hdf5File::prepare_shrunk_storage(
   let kept : Array[RawChunkRecord] = []
   let removed : Array[Hdf5FreeSection] = []
   if state is Some(state) {
-    state.released.clear()
+    state.raw.reset()
   }
   let absent = btree_v1_undefined_address(self.superblock.offset_size)
   for record in records {
@@ -68,8 +68,9 @@ fn Hdf5File::prepare_shrunk_storage(
   }
   if state is Some(state) {
     for section in removed {
-      state.released.push(section)
+      state.raw.release(section.address, section.size)
     }
+    state.changed = true
   }
   if metadata.layout.chunk_index is ExtensibleArray(_) {
     return (
