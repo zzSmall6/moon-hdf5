@@ -52,9 +52,11 @@ fn encode_resized_dataspace(
 /// append-only object-header continuation path. Existing chunks keep their
 /// coordinates and values; newly exposed elements are read as the dataset fill
 /// value. Shrinking discards values outside the new extent, including partial
-/// chunks, and removes fully excluded chunks from v1/v2 B-tree or extensible-
-/// array indexes. A persistent aggregate raw manager enables conservative
-/// payload reclamation; otherwise unreferenced bytes remain allocated.
+/// chunks, and removes fully excluded chunks from v1 B-tree, fixed-array,
+/// extensible-array or v2 B-tree indexes. Fixed-array datasets may resize only
+/// within their declared maximum extent. A persistent aggregate raw manager
+/// enables conservative payload reclamation; otherwise unreferenced bytes
+/// remain allocated.
 /// Heap-backed values clone their descriptors into independent heap objects.
 /// Nested variable-length values, compound/array fields and legacy or version-4
 /// region/attribute references are traversed recursively. Sequences clone all
@@ -64,10 +66,11 @@ fn encode_resized_dataspace(
 /// Index metadata remains allocated. Mixed growth/shrink retains only the
 /// intersection of the old and new extents.
 ///
-/// Only bytes-backed files and chunked datasets with an extensible-array,
-/// version-2 B-tree or legacy version-1 B-tree index are supported. Each new
-/// dimension must not exceed the dataspace maximum. Fixed-array, compact,
-/// contiguous, external, virtual and scalar or null dataspaces are rejected.
+/// Only bytes-backed files and chunked datasets with a fixed-array,
+/// extensible-array, version-2 B-tree or legacy version-1 B-tree index are
+/// supported. Each new dimension must not exceed the dataspace maximum.
+/// Single-chunk and implicit indexes, compact, contiguous, external, virtual
+/// and scalar or null dataspaces are rejected.
 pub fn Hdf5File::resize_dataset(
   self : Hdf5File,
   path : String,
@@ -106,8 +109,8 @@ fn Hdf5File::resize_dataset_impl(
     raise InvalidArgument("resized dataset rank does not match")
   }
   let resizable = match metadata.layout.chunk_index {
-    ExtensibleArray(_) | BTreeV2(_) | BTreeV1 => true
-    Single(_, _) | Implicit | FixedArray(_) => false
+    ExtensibleArray(_) | BTreeV2(_) | BTreeV1 | FixedArray(_) => true
+    Single(_, _) | Implicit => false
   }
   guard resizable else {
     raise UnsupportedFeature("dataset chunk index does not support resizing")

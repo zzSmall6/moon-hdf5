@@ -44,7 +44,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 579 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 580 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -52,9 +52,9 @@ MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 Interoperability scripts cover datatypes/conversion, filters, references,
 external/virtual data, dense/shared metadata and continued writes. Space tests
 compare persisted sections with `H5Fget_free_sections`, verify exact accounting,
-allocate again with HDF5 and reopen. Resize checks cover v1/v2 B-trees and
-extensible arrays, 4-/8-byte addresses, user blocks, compression, sparse/zero
-extents, partial chunks and manager/no-manager files.
+allocate again with HDF5 and reopen. Resize checks cover v1/v2 B-trees,
+fixed-array and extensible-array indexes, 4-/8-byte addresses, user blocks,
+compression, sparse/zero extents, partial chunks and manager/no-manager files.
 Sparse 16 GB logical extents are resized with a 1 GB process address-space
 limit, checking untouched stored bytes, discarded-value fills and HDF5 rewrites.
 Filter-probe regressions check boundary-only decoding, v2 size-field widening
@@ -132,7 +132,22 @@ collections still split at 65,535 objects, and old heaps remain allocated.
 Writer variable-length sequence datatypes now accept bases that contain nested
 variable-length fields. Four new tests cover direct nested vlen output and
 shrinking, nested descriptors, legacy/version-4 reference datasets, reference
-sequences and compound string/reference values. The suite is 579 tests per
+sequences and compound string/reference values. The suite was then 579 tests
+per target. The registry remains at 0.4.4; no publication accompanies this work.
+
+## Post-release fixed-array resizing
+
+Chunked datasets using the fixed-array index now support shrink, mixed resize
+and regrowth within their declared maximum extent. Fully removed entries have
+their address, stored size and filter mask cleared in place, with every affected
+page or block checksum repaired. Partial boundary chunks use the same fill and
+recursive heap-cloning path as the other indexes, so nested variable-length and
+reference values retain independent ownership. Allocated pages remain reserved
+for later regrowth, matching HDF5 behavior.
+
+`verify_fixed_array_resize.py` independently checks 4-/8-byte addresses,
+filtered and unfiltered big-/little-endian data, fills, continued HDF5 writes,
+and nested vlen heap ownership. One new MoonBit regression covers 580 tests per
 target. The registry remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries

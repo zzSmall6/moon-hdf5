@@ -8,7 +8,8 @@ fn Hdf5File::prepare_shrunk_storage(
 ) -> (Bytes, ChunkSpacePatch?) raise Hdf5Error {
   guard metadata.layout.chunk_index is BTreeV1 ||
     metadata.layout.chunk_index is BTreeV2(_) ||
-    metadata.layout.chunk_index is ExtensibleArray(_) else {
+    metadata.layout.chunk_index is ExtensibleArray(_) ||
+    metadata.layout.chunk_index is FixedArray(_) else {
     return (self.bytes, None)
   }
   let mut shrinking = false
@@ -74,6 +75,9 @@ fn Hdf5File::prepare_shrunk_storage(
       self.clear_shrunk_array_records(metadata, records, dimensions),
       state,
     )
+  }
+  if metadata.layout.chunk_index is FixedArray(_) {
+    return (self.clear_shrunk_fixed_array_records(records, dimensions), state)
   }
   (
     self.rebuild_existing_chunk_tree(

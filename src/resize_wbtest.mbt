@@ -81,14 +81,15 @@ test "existing files resize multiple unlimited dimensions through a v2 b-tree" {
 }
 
 ///|
-test "existing files reject unsupported dataset resize storage and bounds" {
+test "existing files resize fixed-array chunks within their maximum extent" {
   let writer = Hdf5Writer::new()
   writer.add_dataset("/fixed", [2UL], Int64Values([1L, 2L]))
   writer.add_chunked_dataset(
     "/fixed_chunks",
-    [2UL],
-    [2U],
-    Int64Values([1L, 2L]),
+    [4UL, 4UL],
+    [2U, 2U],
+    Int64Values(Array::makei(16, index => index.to_int64())),
+    fill_value=Int64Values([-1L]),
   )
   writer.add_extensible_dataset(
     "/bounded",
@@ -108,15 +109,28 @@ test "existing files reject unsupported dataset resize storage and bounds" {
     contiguous,
     Some(UnsupportedFeature("dataset resize requires chunked storage")),
   )
-  let fixed_chunks = try {
-    file.resize_dataset("/fixed_chunks", [3UL]) |> ignore
+  let shrunk = Hdf5File::parse(file.resize_dataset("/fixed_chunks", [3UL, 3UL]))
+  let fixed_chunks = shrunk.read_dataset("/fixed_chunks")
+  assert_true(fixed_chunks.layout.chunk_index is FixedArray(_))
+  assert_eq(fixed_chunks.dataspace.dimensions, [3UL, 3UL])
+  assert_eq(resize_test_integers(fixed_chunks), [
+    0L, 1L, 2L, 4L, 5L, 6L, 8L, 9L, 10L,
+  ])
+  let regrown = Hdf5File::parse(
+    shrunk.resize_dataset("/fixed_chunks", [4UL, 4UL]),
+  )
+  assert_eq(resize_test_integers(regrown.read_dataset("/fixed_chunks")), [
+    0L, 1L, 2L, -1L, 4L, 5L, 6L, -1L, 8L, 9L, 10L, -1L, -1L, -1L, -1L, -1L,
+  ])
+  let beyond = try {
+    file.resize_dataset("/fixed_chunks", [5UL, 5UL]) |> ignore
     None
   } catch {
     error => Some(error)
   }
   assert_eq(
-    fixed_chunks,
-    Some(UnsupportedFeature("dataset chunk index does not support resizing")),
+    beyond,
+    Some(InvalidArgument("resized dataset exceeds its maximum dimensions")),
   )
   let wrong_rank = try {
     file.resize_dataset("/bounded", [5UL, 1UL]) |> ignore

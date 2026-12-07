@@ -97,6 +97,52 @@ test "nested variable-length shrinking clones independent heap descriptors" {
 }
 
 ///|
+test "fixed-array nested variable-length shrinking clones boundary heaps" {
+  let datatype = Datatype::write_vlen_sequence(Datatype::write_vlen_string())
+  let value = Sequence([Text("alpha"), Text("")])
+  let fill = Sequence([Text("fill"), Text("keep")])
+  let writer = Hdf5Writer::new()
+  writer.add_chunked_dataset(
+    "/data",
+    [4UL, 4UL],
+    [2U, 2U],
+    StructuredValues(datatype, Array::make(16, value)),
+    fill_value=StructuredValues(datatype, [fill]),
+    filters=[Shuffle, Deflate(4)],
+  ) catch {
+    error => fail("add fixed-array nested heap dataset: " + error.message())
+  }
+  let file = Hdf5File::parse(writer.encode()) catch {
+    error => fail("parse fixed-array nested heap dataset: " + error.message())
+  }
+  assert_true(
+    file.read_dataset_metadata("/data").layout.chunk_index is FixedArray(_),
+  )
+  let small = Hdf5File::parse(
+    file.resize_dataset("/data", [3UL, 3UL]) catch {
+      error =>
+        fail("shrink fixed-array nested heap dataset: " + error.message())
+    },
+  )
+  assert_eq(
+    structured_values(small.read_dataset("/data")),
+    Array::make(9, value),
+  )
+  let grown = Hdf5File::parse(
+    small.resize_dataset("/data", [4UL, 4UL]) catch {
+      error => fail("grow fixed-array nested heap dataset: " + error.message())
+    },
+  )
+  let expected = Array::make(16, fill)
+  for row in 0..<3 {
+    for column in 0..<3 {
+      expected[row * 4 + column] = value
+    }
+  }
+  assert_eq(structured_values(grown.read_dataset("/data")), expected)
+}
+
+///|
 fn shrink_then_grow_reference_file(
   file : Hdf5File,
   path : String,
