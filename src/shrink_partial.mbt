@@ -156,37 +156,17 @@ fn Hdf5File::sanitize_partial_shrink(
     if heap_shrink {
       self.clone_shrunk_heap_chunk(chunk, metadata.datatype, tail)
     }
-    let encoded = if filters.is_empty() {
-      chunk.unsafe_reinterpret_as_bytes()
+    let (encoded, effective_mask) = if filters.is_empty() {
+      (chunk.unsafe_reinterpret_as_bytes(), record.mask)
     } else {
-      let little_endian = patch_scaleoffset_needs_little_endian_input(
+      encode_patch_chunk_filters(
+        chunk.unsafe_reinterpret_as_bytes(),
         filters,
-        record.mask,
-        metadata.datatype,
-        metadata.datatype.size,
-      )
-      let payload = chunk.unsafe_reinterpret_as_bytes()
-      encode_chunk_filters(
-        if little_endian {
-          patch_byteswap_elements(payload, metadata.datatype.size)
-        } else {
-          payload
-        },
-        patch_write_filters(
-          filters,
-          metadata.datatype,
-          fill,
-          self.custom_filters,
-        ),
         record.mask,
         metadata.datatype.size,
         metadata.datatype,
         partial_shrink_filter_values(metadata.datatype),
-        if little_endian {
-          patch_byteswap_elements(fill, metadata.datatype.size)
-        } else {
-          fill
-        },
+        fill,
         self.custom_filters,
       )
     }
@@ -227,7 +207,10 @@ fn Hdf5File::sanitize_partial_shrink(
         patch_stored_size_field(output, record, size)
       }
     }
-    records[index] = { ..record, address, size, }
+    if effective_mask != record.mask {
+      patch_chunk_mask_field(output, record, effective_mask)
+    }
+    records[index] = { ..record, address, size, mask: effective_mask, }
     if record.metadata_start >= 0 && record.metadata_checksum_offset >= 0 {
       let region = (record.metadata_start, record.metadata_checksum_offset)
       if !checksums.contains(region) {

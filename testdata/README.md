@@ -21,6 +21,7 @@ python3 -m venv /tmp/moon-hdf5-h5py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_v4_reference_fixture.py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_scaleoffset_fixture.py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_scaleoffset_full_fixture.py
+/tmp/moon-hdf5-h5py/bin/python scripts/generate_scaleoffset_full_v1_fixture.py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_nbit_fixtures.py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_vlen_fill_fixture.py
 /tmp/moon-hdf5-h5py/bin/python scripts/generate_nested_vlen_fixture.py
@@ -103,6 +104,10 @@ Independent verifiers run with the HDF5 1.14.6 environment:
   testdata/numeric_layouts.h5 testdata/wide_numeric.h5
 ```
 
+The release gate also runs `src/cmd/scaleoffset_patch_demo` against both
+full-precision fixtures, then `verify_scaleoffset_patch_output.py` reads the
+patched full-width and quantized variants with HDF5 1.14.6.
+
 Regeneration is not part of the release gate; `scripts/release_check.sh`
 verifies the committed files.
 
@@ -117,6 +122,7 @@ verifies the committed files.
 | `nested_vlen.h5` | Vlen strings used as the base of vlen sequences in contiguous and chunked datasets and a root attribute |
 | `scaleoffset.h5` | Integer and f32/f64 decimal scale-offset, big-endian values, fill markers, fixed-width no-op and pipeline cases |
 | `scaleoffset_full.h5` | HDF5 1.14.6 automatic full-width integer/f32/f64 scale-offset headers, big-endian values and a deflate pipeline |
+| `scaleoffset_full_v1.h5` | Earliest-format v1 B-tree chunks using HDF5 1.14.6 automatic full-width scale-offset |
 | `nbit_filters.h5` | N-bit integer/float fields, big-endian and padded layouts, arrays, nested compounds, no-op members and shuffle/deflate combinations |
 | `layout_v4.h5` | Compact/contiguous/chunked layouts, filter masks and all common chunk indexes |
 | `fixed_array*.h5`, `extensible_array*.h5`, `btree_v2*.h5` | Paged/super-block fixed and extensible arrays; v2 B-tree chunk indexes |

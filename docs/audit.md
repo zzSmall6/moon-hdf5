@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 606 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 610 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -320,6 +320,27 @@ floating full-width fallback, pipeline masks and 64-bit full-range spans.
 header and raw payload with HDF5 1.14.6, and `verify_writer_output.py` reads the
 writer's skip-mask chunks through that same HDF5 build. The registry remains at
 0.4.4; no publication accompanies this work.
+
+## Post-release scale-offset edit lifecycle
+
+Patch and partial-shrink paths now use the writer's effective-mask encoder
+instead of assuming every scale-offset chunk remains quantized. Re-encoding
+retries scale-offset even when the old chunk skipped it, then either clears the
+mask for a quantizable replacement or sets it when the new values need the full
+datatype width. Skipped big-endian chunks stay in dataset byte order; only
+quantized pipelines switch to the filter's little-endian working form. The
+updated mask is written to single-chunk messages and v1/v2 B-tree, fixed-array
+and extensible-array records, including their checksums. Other filter skip bits
+remain unchanged.
+
+Four regressions extend the suite from 606 to 610 tests per target. They cover
+full-width/quantized transitions, both byte orders, f32/f64, deflate pipelines,
+missing and allocated chunks, partial shrinking, and every implemented chunk
+index. `scaleoffset_full_v1.h5` supplies an earliest-format v1 B-tree fixture.
+The release gate runs `scaleoffset_patch_demo` and
+`verify_scaleoffset_patch_output.py`, which reads every patched dataset with
+HDF5 1.14.6 and checks exact values, raw/quantized filter masks and pipeline
+shape. The registry remains at 0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

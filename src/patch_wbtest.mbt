@@ -1117,6 +1117,467 @@ test "filtered patches cover external scale-offset byte orders and pipelines" {
 }
 
 ///|
+test "full-precision scale-offset patches toggle per-chunk masks" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/scaleoffset_full.h5"),
+  )
+  let int32_full = [-(1 << 31), (1 << 31) - 1, -(1 << 31), (1 << 31) - 1]
+  let int32_narrow = [10, 20, 30, 40]
+  let int16_full = [-32768, 32767, -32768, 32767]
+  let int16_narrow = [100, 200, 300, 400]
+  let float32_full = [-1.0e10, 1.0e10, -1.0e10, 1.0e10]
+  let float32_narrow = [1.0, 2.0, 3.0, 4.0]
+  let float32_full_values = [
+    Float(-1.0e10),
+    Float(1.0e10),
+    Float(-1.0e10),
+    Float(1.0e10),
+  ]
+  let float32_narrow_values = [Float(1.0), Float(2.0), Float(3.0), Float(4.0)]
+  let float64_full = [-1.0e20, 1.0e20, -1.0e20, 1.0e20]
+  let float64_narrow = [1.0, 2.0, 3.0, 4.0]
+
+  let full = Hdf5File::parse(
+    file.patch_dataset_values("/int32_auto_full", Int32Values(int32_full)),
+  )
+  assert_eq(
+    integer_values(full.read_dataset("/int32_auto_full")),
+    int32_full.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(full, "/int32_auto_full") {
+    assert_eq(record.mask, 1U)
+  }
+  let narrow = Hdf5File::parse(
+    full.patch_dataset_values("/int32_auto_full", Int32Values(int32_narrow)),
+  )
+  assert_eq(
+    integer_values(narrow.read_dataset("/int32_auto_full")),
+    int32_narrow.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(narrow, "/int32_auto_full") {
+    assert_eq(record.mask, 0U)
+  }
+  let refull = Hdf5File::parse(
+    narrow.patch_dataset_values("/int32_auto_full", Int32Values(int32_full)),
+  )
+  assert_eq(
+    integer_values(refull.read_dataset("/int32_auto_full")),
+    int32_full.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(refull, "/int32_auto_full") {
+    assert_eq(record.mask, 1U)
+  }
+
+  let be_full = Hdf5File::parse(
+    file.patch_dataset_values("/int16_be_auto_full", Int16Values(int16_full)),
+  )
+  assert_eq(
+    integer_values(be_full.read_dataset("/int16_be_auto_full")),
+    int16_full.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(be_full, "/int16_be_auto_full") {
+    assert_eq(record.mask, 1U)
+  }
+  let be_narrow = Hdf5File::parse(
+    be_full.patch_dataset_values(
+      "/int16_be_auto_full",
+      Int16Values(int16_narrow),
+    ),
+  )
+  assert_eq(
+    integer_values(be_narrow.read_dataset("/int16_be_auto_full")),
+    int16_narrow.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(be_narrow, "/int16_be_auto_full") {
+    assert_eq(record.mask, 0U)
+  }
+
+  let f32_full = Hdf5File::parse(
+    file.patch_dataset_values(
+      "/float32_auto_full",
+      Float32Values(float32_full_values),
+    ),
+  )
+  assert_eq(
+    float_values(f32_full.read_dataset("/float32_auto_full")),
+    float32_full,
+  )
+  for record in relocation_chunk_records(f32_full, "/float32_auto_full") {
+    assert_eq(record.mask, 1U)
+  }
+  let f32_narrow = Hdf5File::parse(
+    f32_full.patch_dataset_values(
+      "/float32_auto_full",
+      Float32Values(float32_narrow_values),
+    ),
+  )
+  assert_eq(
+    float_values(f32_narrow.read_dataset("/float32_auto_full")),
+    float32_narrow,
+  )
+  for record in relocation_chunk_records(f32_narrow, "/float32_auto_full") {
+    assert_eq(record.mask, 0U)
+  }
+
+  let f64_full = Hdf5File::parse(
+    file.patch_dataset_values("/float64_auto_full", Float64Values(float64_full)),
+  )
+  assert_eq(
+    float_values(f64_full.read_dataset("/float64_auto_full")),
+    float64_full,
+  )
+  for record in relocation_chunk_records(f64_full, "/float64_auto_full") {
+    assert_eq(record.mask, 1U)
+  }
+  let f64_narrow = Hdf5File::parse(
+    f64_full.patch_dataset_values(
+      "/float64_auto_full",
+      Float64Values(float64_narrow),
+    ),
+  )
+  assert_eq(
+    float_values(f64_narrow.read_dataset("/float64_auto_full")),
+    float64_narrow,
+  )
+  for record in relocation_chunk_records(f64_narrow, "/float64_auto_full") {
+    assert_eq(record.mask, 0U)
+  }
+
+  let pipeline_full = Hdf5File::parse(
+    file.patch_dataset_values(
+      "/float32_pipeline_full",
+      Float32Values(float32_full_values),
+    ),
+  )
+  assert_eq(
+    float_values(pipeline_full.read_dataset("/float32_pipeline_full")),
+    float32_full,
+  )
+  for
+    record in relocation_chunk_records(pipeline_full, "/float32_pipeline_full") {
+    assert_eq(record.mask, 1U)
+  }
+  let pipeline_narrow = Hdf5File::parse(
+    pipeline_full.patch_dataset_values(
+      "/float32_pipeline_full",
+      Float32Values(float32_narrow_values),
+    ),
+  )
+  assert_eq(
+    float_values(pipeline_narrow.read_dataset("/float32_pipeline_full")),
+    float32_narrow,
+  )
+  for
+    record in relocation_chunk_records(
+      pipeline_narrow, "/float32_pipeline_full",
+    ) {
+    assert_eq(record.mask, 0U)
+  }
+}
+
+///|
+test "full-precision scale-offset masks survive single fixed extensible and v2 indexes" {
+  let single = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/scaleoffset.h5"),
+  )
+  assert_true(
+    single.read_dataset_metadata("/int32_mixed_fill").layout.chunk_index
+    is Single(_, _),
+  )
+  let full_values = [-(1 << 31), (1 << 31) - 1, -(1 << 31), (1 << 31) - 1]
+  let single_full = Hdf5File::parse(
+    single.patch_dataset_values("/int32_mixed_fill", Int32Values(full_values)),
+  )
+  assert_eq(
+    integer_values(single_full.read_dataset("/int32_mixed_fill")),
+    full_values.map(value => value.to_int64()),
+  )
+  for record in relocation_chunk_records(single_full, "/int32_mixed_fill") {
+    assert_eq(record.mask, 1U)
+  }
+  let single_narrow = Hdf5File::parse(
+    single_full.patch_dataset_values(
+      "/int32_mixed_fill",
+      Int32Values([10, 20, 30, 40]),
+    ),
+  )
+  assert_eq(integer_values(single_narrow.read_dataset("/int32_mixed_fill")), [
+    10L, 20L, 30L, 40L,
+  ])
+  for record in relocation_chunk_records(single_narrow, "/int32_mixed_fill") {
+    assert_eq(record.mask, 0U)
+  }
+
+  let writer = Hdf5Writer::new()
+  writer.add_extensible_dataset(
+    "/extensible",
+    [4UL],
+    [None],
+    [2U],
+    Int32Values(full_values),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0)],
+  )
+  writer.add_extensible_dataset(
+    "/btree",
+    [4UL, 2UL],
+    [None, None],
+    [2U, 2U],
+    Int32Values([
+      -(1 << 31),
+      (1 << 31) - 1,
+      -(1 << 31),
+      (1 << 31) - 1,
+      -(1 << 31),
+      (1 << 31) - 1,
+      -(1 << 31),
+      (1 << 31) - 1,
+    ]),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0)],
+  )
+  writer.add_chunked_dataset(
+    "/sparse_fixed",
+    [4UL],
+    [2U],
+    Int32Values(Array::make(4, 7)),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0)],
+  )
+  writer.add_extensible_dataset(
+    "/sparse_btree",
+    [4UL, 2UL],
+    [None, None],
+    [2U, 2U],
+    Int32Values(Array::make(8, 7)),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0)],
+  )
+  let indexed = Hdf5File::parse(writer.encode())
+  assert_true(
+    indexed.read_dataset_metadata("/extensible").layout.chunk_index
+    is ExtensibleArray(_),
+  )
+  assert_true(
+    indexed.read_dataset_metadata("/btree").layout.chunk_index is BTreeV2(_),
+  )
+  assert_true(
+    indexed.read_dataset_metadata("/sparse_fixed").layout.chunk_index
+    is FixedArray(_),
+  )
+  assert_true(
+    indexed.read_dataset_metadata("/sparse_btree").layout.chunk_index
+    is BTreeV2(_),
+  )
+  for path in ["/extensible", "/btree"] {
+    for record in relocation_chunk_records(indexed, path) {
+      assert_eq(record.mask, 1U)
+    }
+  }
+  let narrow_extensible = Hdf5File::parse(
+    indexed.patch_dataset_values("/extensible", Int32Values([10, 20, 30, 40])),
+  )
+  assert_eq(integer_values(narrow_extensible.read_dataset("/extensible")), [
+    10L, 20L, 30L, 40L,
+  ])
+  for record in relocation_chunk_records(narrow_extensible, "/extensible") {
+    assert_eq(record.mask, 0U)
+  }
+  let narrow_btree = Hdf5File::parse(
+    narrow_extensible.patch_dataset_values(
+      "/btree",
+      Int32Values(Array::make(8, 25)),
+    ),
+  )
+  assert_eq(
+    integer_values(narrow_btree.read_dataset("/btree")),
+    Array::make(8, 25L),
+  )
+  for record in relocation_chunk_records(narrow_btree, "/btree") {
+    assert_eq(record.mask, 0U)
+  }
+  let refull_btree = Hdf5File::parse(
+    narrow_btree.patch_dataset_values(
+      "/btree",
+      Int32Values([
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+      ]),
+    ),
+  )
+  for record in relocation_chunk_records(refull_btree, "/btree") {
+    assert_eq(record.mask, 1U)
+  }
+
+  let sparse_fixed = Hdf5File::parse(
+    indexed.patch_dataset_values("/sparse_fixed", Int32Values(full_values)),
+  )
+  assert_eq(
+    integer_values(sparse_fixed.read_dataset("/sparse_fixed")),
+    full_values.map(value => value.to_int64()),
+  )
+  assert_eq(
+    relocation_chunk_records(sparse_fixed, "/sparse_fixed").map(record => {
+      record.mask
+    }),
+    [1U, 1U],
+  )
+  let sparse_fixed_narrow = Hdf5File::parse(
+    sparse_fixed.patch_dataset_values(
+      "/sparse_fixed",
+      Int32Values([10, 20, 30, 40]),
+    ),
+  )
+  assert_eq(
+    relocation_chunk_records(sparse_fixed_narrow, "/sparse_fixed").map(record => {
+      record.mask
+    }),
+    [0U, 0U],
+  )
+  let sparse_btree = Hdf5File::parse(
+    indexed.patch_dataset_values(
+      "/sparse_btree",
+      Int32Values([
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+        -(1 << 31),
+        (1 << 31) - 1,
+      ]),
+    ),
+  )
+  assert_eq(
+    relocation_chunk_records(sparse_btree, "/sparse_btree").map(record => {
+      record.mask
+    }),
+    [1U, 1U],
+  )
+  let sparse_btree_narrow = Hdf5File::parse(
+    sparse_btree.patch_dataset_values(
+      "/sparse_btree",
+      Int32Values(Array::make(8, 25)),
+    ),
+  )
+  assert_eq(
+    relocation_chunk_records(sparse_btree_narrow, "/sparse_btree").map(record => {
+      record.mask
+    }),
+    [0U, 0U],
+  )
+
+  let v1 = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/scaleoffset_full_v1.h5"),
+  )
+  assert_true(v1.read_dataset_metadata("/v1").layout.chunk_index is BTreeV1)
+  let v1_full = Hdf5File::parse(
+    v1.patch_dataset_values("/v1", Int32Values(full_values)),
+  )
+  assert_eq(integer_values(v1_full.read_dataset("/v1")), [
+    -2147483648L, 2147483647L, -2147483648L, 2147483647L,
+  ])
+  for record in relocation_chunk_records(v1_full, "/v1") {
+    assert_eq(record.mask, 1U)
+  }
+  let v1_narrow = Hdf5File::parse(
+    v1_full.patch_dataset_values("/v1", Int32Values([10, 20, 30, 40])),
+  )
+  assert_eq(integer_values(v1_narrow.read_dataset("/v1")), [10L, 20L, 30L, 40L])
+  for record in relocation_chunk_records(v1_narrow, "/v1") {
+    assert_eq(record.mask, 0U)
+  }
+  assert_true(
+    v1.read_dataset_metadata("/v1_sparse").layout.chunk_index is BTreeV1,
+  )
+  assert_eq(relocation_chunk_records(v1, "/v1_sparse").length(), 1)
+  let v1_sparse_full = Hdf5File::parse(
+    v1.patch_dataset_values("/v1_sparse", Int32Values(full_values)),
+  )
+  assert_eq(integer_values(v1_sparse_full.read_dataset("/v1_sparse")), [
+    -2147483648L, 2147483647L, -2147483648L, 2147483647L,
+  ])
+  assert_eq(
+    relocation_chunk_records(v1_sparse_full, "/v1_sparse").map(record => {
+      record.mask
+    }),
+    [1U, 1U],
+  )
+  let v1_sparse_narrow = Hdf5File::parse(
+    v1_sparse_full.patch_dataset_values(
+      "/v1_sparse",
+      Int32Values([10, 20, 30, 40]),
+    ),
+  )
+  assert_eq(
+    relocation_chunk_records(v1_sparse_narrow, "/v1_sparse").map(record => {
+      record.mask
+    }),
+    [0U, 0U],
+  )
+}
+
+///|
+test "partial shrink recomputes full-precision scale-offset masks" {
+  let writer = Hdf5Writer::new()
+  writer.add_chunked_dataset(
+    "/data",
+    [4UL],
+    [2U],
+    Int32Values([-(1 << 31), (1 << 31) - 1, 100, -(1 << 31)]),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0)],
+  )
+  let file = Hdf5File::parse(writer.encode())
+  assert_eq(
+    relocation_chunk_records(file, "/data").map(record => record.mask),
+    [1U, 1U],
+  )
+  let shrunk = Hdf5File::parse(file.resize_dataset("/data", [3UL]))
+  assert_eq(integer_values(shrunk.read_dataset("/data")), [
+    -2147483648L, 2147483647L, 100L,
+  ])
+  assert_eq(
+    relocation_chunk_records(shrunk, "/data").map(record => record.mask),
+    [1U, 0U],
+  )
+}
+
+///|
+test "scale-offset patches preserve other skipped filter bits" {
+  let writer = Hdf5Writer::new()
+  writer.add_chunked_dataset(
+    "/data",
+    [4UL],
+    [2U],
+    Int32Values([-(1 << 31), (1 << 31) - 1, -(1 << 31), (1 << 31) - 1]),
+    fill_value=Int32Values([7]),
+    filters=[ScaleOffset(0), Deflate(6)],
+  )
+  writer.set_chunk_filter_mask("/data", 0, 2U)
+  let file = Hdf5File::parse(writer.encode())
+  assert_eq(
+    relocation_chunk_records(file, "/data").map(record => record.mask),
+    [3U, 1U],
+  )
+  let narrow = Hdf5File::parse(
+    file.patch_dataset_values("/data", Int32Values([10, 20, 30, 40])),
+  )
+  assert_eq(integer_values(narrow.read_dataset("/data")), [10L, 20L, 30L, 40L])
+  assert_eq(
+    relocation_chunk_records(narrow, "/data").map(record => record.mask),
+    [2U, 0U],
+  )
+}
+
+///|
 test "patch_dataset_values allocates unallocated contiguous storage" {
   for
     path in ["testdata/contiguous_fill_v2.h5", "testdata/contiguous_fill_v3.h5"] {

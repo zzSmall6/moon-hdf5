@@ -6547,23 +6547,6 @@ fn encode_chunk_filters_inner(
 }
 
 ///|
-fn encode_chunk_filters(
-  data : Bytes,
-  filters : Array[Hdf5WriteFilter],
-  filter_mask : UInt32,
-  element_size : Int32,
-  datatype : Datatype,
-  values : Hdf5WriteValues,
-  fill : Bytes,
-  custom_filters : Array[&Hdf5CustomFilter],
-) -> Bytes raise Hdf5Error {
-  encode_chunk_filters_inner(
-    data, filters, filter_mask, element_size, datatype, values, fill, custom_filters,
-    false,
-  ).0
-}
-
-///|
 fn encode_writer_chunk_filters(
   data : Bytes,
   filters : Array[Hdf5WriteFilter],

@@ -94,8 +94,22 @@ fn push_located_raw_chunk_record(
   metadata_checksum_offset : Int32,
 ) -> Unit {
   push_chunk_slot_record(
-    records, offsets, address, size, mask, address_offset, address_width, stored_size_offset,
-    stored_size_width, -1, metadata_start, metadata_checksum_offset,
+    records,
+    offsets,
+    address,
+    size,
+    mask,
+    address_offset,
+    address_width,
+    stored_size_offset,
+    stored_size_width,
+    if stored_size_offset >= 0 {
+      stored_size_offset + stored_size_width
+    } else {
+      -1
+    },
+    metadata_start,
+    metadata_checksum_offset,
   )
 }
 

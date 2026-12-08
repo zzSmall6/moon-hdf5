@@ -40,7 +40,11 @@ scale-offset and f32/f64 decimal scale-offset. Full-width automatic
 scale-offset headers are decoded as native-order raw payloads and converted to
 dataset byte order. On write, the same case leaves values raw and sets the
 chunk's filter-mask bit, avoiding the header form that HDF5 1.14.6 emits but
-cannot decode. Per-chunk masks follow filter order. N-bit decoding restores
+cannot decode. Patches and partial shrinks recompute that decision from the new
+values: raw full-width output keeps dataset byte order, while quantized output
+uses the filter's little-endian working form. The effective mask is written
+back to single-chunk messages and v1/v2 B-tree, fixed-array and extensible-array
+records with their metadata checksums. Per-chunk masks follow filter order. N-bit decoding restores
 declared precision and padding bits. Caller filters implement
 `Hdf5CustomFilter`; the same registry can decode dataset chunks and
 fractal-heap metadata. Pipeline output size and bounds are validated.
@@ -187,6 +191,8 @@ virtual layouts share the same conversion rules.
 
 Built-in filters cover shuffle, deflate, Fletcher32, N-bit and scale-offset,
 including automatic full-precision fallback through per-chunk skip masks.
+Dataset patches and partial shrinking reuse the same encoding decision, so an
+edit may set or clear the scale-offset bit while retaining other skipped masks.
 Caller filters are registered before use, receive the chunk parameters and
 may change the stored size. Per-chunk masks are keyed by chunk-grid coordinates,
 so resize and append do not move masks between logical chunks.

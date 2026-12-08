@@ -48,7 +48,11 @@ created8=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-created8.XXXXXX")
 deleted=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-deleted.XXXXXX")
 resize_append=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-resize-append.XXXXXX")
 conversion=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-conversion.XXXXXX")
-trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion"; rm -rf "$external_references"' EXIT HUP INT TERM
+scaleoffset_full=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-full.XXXXXX")
+scaleoffset_narrow=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-narrow.XXXXXX")
+scaleoffset_v1=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1.XXXXXX")
+scaleoffset_v1_narrow=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1-narrow.XXXXXX")
+trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion" "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" "$scaleoffset_v1_narrow"; rm -rf "$external_references"' EXIT HUP INT TERM
 moon run src/cmd/write_demo --target native -- "$output"
 
 python=${H5PY_PYTHON:-}
@@ -227,6 +231,24 @@ elif [ ! -f testdata/scaleoffset_full.h5 ]; then
 else
   "$python" scripts/verify_scaleoffset_full_fixture.py \
     testdata/scaleoffset_full.h5
+fi
+
+echo "==> Scale-offset patch lifecycle"
+if [ ! -f testdata/scaleoffset_full.h5 ] ||
+  [ ! -f testdata/scaleoffset_full_v1.h5 ]; then
+  echo "Missing required scale-offset patch fixtures" >&2
+  exit 1
+fi
+moon run src/cmd/scaleoffset_patch_demo --target native -- \
+  testdata/scaleoffset_full.h5 testdata/scaleoffset_full_v1.h5 \
+  "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" \
+  "$scaleoffset_v1_narrow"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Scale-offset patch verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_scaleoffset_patch_output.py \
+    "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" \
+    "$scaleoffset_v1_narrow"
 fi
 
 if [ "${SKIP_H5PY:-0}" = "1" ]; then

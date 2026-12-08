@@ -808,7 +808,14 @@ fn patch_chunk_mask_field(
   value : UInt32,
   target_start~ : Int32 = 0,
 ) -> Unit raise Hdf5Error {
-  let offset = record.mask_offset - target_start
+  let mask_offset = if record.mask_offset >= 0 {
+    record.mask_offset
+  } else if record.stored_size_offset >= 0 {
+    record.stored_size_offset + record.stored_size_width
+  } else {
+    -1
+  }
+  let offset = mask_offset - target_start
   guard offset >= 0 else {
     raise UnsupportedFeature(
       "filtered chunk index does not expose a writable filter-mask field",
@@ -1307,44 +1314,108 @@ fn patch_scaleoffset_parameters_match_fill(
 }
 
 ///|
-fn patch_scaleoffset_needs_little_endian_input(
+fn patch_scaleoffset_index(
   filters : Array[Filter],
   mask : UInt32,
-  datatype : Datatype,
-  element_size : Int32,
-) -> Bool raise Hdf5Error {
-  let mut first_active = -1
+) -> Int32 raise Hdf5Error {
   let mut scaleoffset_index = -1
   for index in 0..<filters.length() {
-    if (mask & (1U << index)) != 0U {
-      continue
-    }
-    if first_active < 0 {
-      first_active = index
-    }
     if filters[index].id == 6 {
       guard scaleoffset_index < 0 else {
         raise UnsupportedFeature(
           "multiple scale-offset filters cannot be re-encoded",
         )
       }
+      for previous in 0..<index {
+        guard (mask & (1U << previous)) != 0U else {
+          raise UnsupportedFeature(
+            "scale-offset filter must be the first active filter to be re-encoded",
+          )
+        }
+      }
       scaleoffset_index = index
     }
   }
+  scaleoffset_index
+}
+
+///|
+/// Re-encodes a patched chunk and returns the filter mask that describes the
+/// bytes actually stored. Scale-offset is retried even when the previous chunk
+/// skipped it, so a full-precision chunk can become quantized again after an
+/// edit and a quantized chunk can fall back to raw full-precision values.
+fn encode_patch_chunk_filters(
+  data : Bytes,
+  filters : Array[Filter],
+  filter_mask : UInt32,
+  element_size : Int32,
+  datatype : Datatype,
+  values : Hdf5WriteValues,
+  fill : Bytes,
+  custom_filters : Array[&Hdf5CustomFilter],
+) -> (Bytes, UInt32) raise Hdf5Error {
+  let scaleoffset_index = patch_scaleoffset_index(filters, filter_mask)
   if scaleoffset_index < 0 {
-    return false
+    return encode_writer_chunk_filters(
+      data,
+      patch_write_filters(filters, datatype, fill, custom_filters),
+      filter_mask,
+      element_size,
+      datatype,
+      values,
+      fill,
+      custom_filters,
+    )
+  }
+  let bit = 1U << scaleoffset_index
+  let mut active_mask = filter_mask
+  if (active_mask & bit) != 0U {
+    active_mask = active_mask ^ bit
   }
   let scale = filters[scaleoffset_index].parameters[1].reinterpret_as_int()
   let passthrough = datatype.class == 0 && scale == element_size * 8
-  if passthrough {
-    return false
+  let little_endian = !datatype.little_endian && !passthrough
+  let filter_data = if little_endian {
+    patch_byteswap_elements(data, element_size)
+  } else {
+    data
   }
-  guard scaleoffset_index == first_active else {
-    raise UnsupportedFeature(
-      "scale-offset filter must be the first active filter to be re-encoded",
+  let filter_fill = if little_endian {
+    patch_byteswap_elements(fill, element_size)
+  } else {
+    fill
+  }
+  let full_precision = scaleoffset_requires_full_precision(
+    filter_data,
+    scale,
+    element_size,
+    datatype.class,
+    datatype.signed,
+    filter_fill,
+  )
+  if full_precision {
+    active_mask = active_mask | bit
+    return encode_writer_chunk_filters(
+      data,
+      patch_write_filters(filters, datatype, fill, custom_filters),
+      active_mask,
+      element_size,
+      datatype,
+      values,
+      fill,
+      custom_filters,
     )
   }
-  !datatype.little_endian
+  encode_writer_chunk_filters(
+    filter_data,
+    patch_write_filters(filters, datatype, fill, custom_filters),
+    active_mask,
+    element_size,
+    datatype,
+    values,
+    filter_fill,
+    custom_filters,
+  )
 }
 
 ///|
@@ -1634,10 +1705,9 @@ fn encode_missing_chunk_from_payload(
   payload : Bytes,
   fill : Bytes,
   filtered : Bool,
-  write_filters : Array[Hdf5WriteFilter],
   values : Hdf5WriteValues,
   custom_filters : Array[&Hdf5CustomFilter],
-) -> (Bytes, Bool) raise Hdf5Error {
+) -> (Bytes, Bool, UInt32) raise Hdf5Error {
   let rank = chunk_widths.length()
   guard offsets.length() == rank &&
     dataspace_dimensions.length() == rank &&
@@ -1687,38 +1757,25 @@ fn encode_missing_chunk_from_payload(
     }
   }
   if !has_non_fill {
-    return (b"", false)
+    return (b"", false, 0U)
   }
   if !filtered {
-    return (Bytes::from_array(chunk), has_non_fill)
+    return (Bytes::from_array(chunk), has_non_fill, 0U)
   }
-  let scaleoffset_little_endian = patch_scaleoffset_needs_little_endian_input(
-    filters, 0U, datatype, element_size,
-  )
-  let filter_data = Bytes::from_array(chunk)
-  let filter_fill = if scaleoffset_little_endian {
-    patch_byteswap_elements(fill, element_size)
-  } else {
-    fill
-  }
-  let encoded = encode_chunk_filters(
-    if scaleoffset_little_endian {
-      patch_byteswap_elements(filter_data, element_size)
-    } else {
-      filter_data
-    },
-    write_filters,
+  let (encoded, filter_mask) = encode_patch_chunk_filters(
+    Bytes::from_array(chunk),
+    filters,
     0U,
     element_size,
     datatype,
     values,
-    filter_fill,
+    fill,
     custom_filters,
   )
   guard encoded.length() > 0 else {
     raise InvalidField("allocated chunk encoded to an empty payload")
   }
-  (encoded, has_non_fill)
+  (encoded, has_non_fill, filter_mask)
 }
 
 ///|
@@ -2190,12 +2247,6 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
   } else {
     effective_fill_element(header, metadata.datatype)
   }
-  let write_filters = patch_write_filters(
-    filters,
-    metadata.datatype,
-    fill,
-    self.custom_filters,
-  )
   let output = self.bytes.to_fixedarray()
   let mut index_output = match missing_fixed_array {
     Some(storage) => storage.image
@@ -2908,35 +2959,19 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
                 }
               None => ()
             }
-            let encoded = if filtered {
-              let scaleoffset_little_endian = patch_scaleoffset_needs_little_endian_input(
+            let (encoded, effective_mask) = if filtered {
+              encode_patch_chunk_filters(
+                Bytes::from_array(chunk),
                 filters,
-                0U,
-                metadata.datatype,
-                metadata.datatype.size,
-              )
-              let filter_data = Bytes::from_array(chunk)
-              let filter_fill = if scaleoffset_little_endian {
-                patch_byteswap_elements(fill, metadata.datatype.size)
-              } else {
-                fill
-              }
-              encode_chunk_filters(
-                if scaleoffset_little_endian {
-                  patch_byteswap_elements(filter_data, metadata.datatype.size)
-                } else {
-                  filter_data
-                },
-                write_filters,
                 0U,
                 metadata.datatype.size,
                 metadata.datatype,
                 values,
-                filter_fill,
+                fill,
                 self.custom_filters,
               )
             } else {
-              Bytes::from_array(chunk)
+              (Bytes::from_array(chunk), 0U)
             }
             guard encoded.length() > 0 else {
               raise InvalidField("allocated chunk encoded to an empty payload")
@@ -2974,7 +3009,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
               patch_chunk_mask_field(
                 record_output,
                 record,
-                0U,
+                effective_mask,
                 target_start=record_start,
               )
             }
@@ -3077,30 +3112,14 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
             }
           }
           if filtered {
-            let scaleoffset_little_endian = patch_scaleoffset_needs_little_endian_input(
+            let (encoded, effective_mask) = encode_patch_chunk_filters(
+              Bytes::from_array(chunk),
               filters,
-              record.mask,
-              metadata.datatype,
-              metadata.datatype.size,
-            )
-            let filter_data = Bytes::from_array(chunk)
-            let filter_fill = if scaleoffset_little_endian {
-              patch_byteswap_elements(fill, metadata.datatype.size)
-            } else {
-              fill
-            }
-            let encoded = encode_chunk_filters(
-              if scaleoffset_little_endian {
-                patch_byteswap_elements(filter_data, metadata.datatype.size)
-              } else {
-                filter_data
-              },
-              write_filters,
               record.mask,
               metadata.datatype.size,
               metadata.datatype,
               values,
-              filter_fill,
+              fill,
               self.custom_filters,
             )
             guard encoded.length() > 0 else {
@@ -3134,6 +3153,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
               relocated = true
               new_address
             }
+            let mut metadata_changed = false
             if encoded.length().to_uint64() != record.size {
               if is_btree_v2 &&
                 btree_integer_width(encoded.length().to_uint64()) >
@@ -3146,31 +3166,41 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
                   encoded.length().to_uint64(),
                   target_start=index_start,
                 )
-                if record.metadata_start >= 0 &&
-                  record.metadata_checksum_offset >= 0 {
-                  let mut known = false
-                  for region in 0..<checksum_starts.length() {
-                    if checksum_starts[region] == record.metadata_start &&
-                      checksum_offsets[region] ==
-                      record.metadata_checksum_offset {
-                      known = true
-                    }
-                  }
-                  if !known {
-                    checksum_starts.push(record.metadata_start)
-                    checksum_offsets.push(record.metadata_checksum_offset)
-                  }
+                metadata_changed = true
+              }
+            }
+            if effective_mask != record.mask {
+              patch_chunk_mask_field(
+                index_output,
+                record,
+                effective_mask,
+                target_start=index_start,
+              )
+              metadata_changed = true
+            }
+            if metadata_changed &&
+              record.metadata_start >= 0 &&
+              record.metadata_checksum_offset >= 0 {
+              let mut known = false
+              for region in 0..<checksum_starts.length() {
+                if checksum_starts[region] == record.metadata_start &&
+                  checksum_offsets[region] == record.metadata_checksum_offset {
+                  known = true
                 }
+              }
+              if !known {
+                checksum_starts.push(record.metadata_start)
+                checksum_offsets.push(record.metadata_checksum_offset)
               }
             }
             if is_btree_v1 {
               v1_addresses[chunk_linear] = final_address
               v1_sizes[chunk_linear] = encoded.length().to_uint64()
-              v1_masks[chunk_linear] = record.mask
+              v1_masks[chunk_linear] = effective_mask
             } else if is_btree_v2 {
               v2_addresses[chunk_linear] = final_address
               v2_sizes[chunk_linear] = encoded.length().to_uint64()
-              v2_masks[chunk_linear] = record.mask
+              v2_masks[chunk_linear] = effective_mask
             }
           } else {
             for byte_index in 0..<chunk_size {
@@ -3181,7 +3211,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
       }
       None =>
         if is_btree_v1 || is_btree_v2 {
-          let (encoded, has_non_fill) = encode_missing_chunk_from_payload(
+          let (encoded, has_non_fill, effective_mask) = encode_missing_chunk_from_payload(
             offsets,
             chunk_widths,
             metadata.dataspace.dimensions,
@@ -3193,7 +3223,6 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
             payload,
             fill,
             filters.length() > 0,
-            write_filters,
             values,
             self.custom_filters,
           )
@@ -3209,13 +3238,13 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
               v1_present[chunk_linear] = true
               v1_addresses[chunk_linear] = new_address
               v1_sizes[chunk_linear] = encoded.length().to_uint64()
-              v1_masks[chunk_linear] = 0U
+              v1_masks[chunk_linear] = effective_mask
               rebuild_v1_tree = true
             } else {
               v2_present[chunk_linear] = true
               v2_addresses[chunk_linear] = new_address
               v2_sizes[chunk_linear] = encoded.length().to_uint64()
-              v2_masks[chunk_linear] = 0U
+              v2_masks[chunk_linear] = effective_mask
               rebuild_v2_tree = true
             }
             relocated = true
