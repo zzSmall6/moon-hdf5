@@ -3903,28 +3903,69 @@ test "writer validates scale-offset filters" {
 }
 
 ///|
-test "writer rejects automatic full-range scale-offset chunks" {
+test "writer skips filters for automatic full-range scale-offset chunks" {
   let writer = Hdf5Writer::new()
   writer.add_chunked_dataset(
-    "/values",
-    [2UL],
+    "/i8",
+    [4UL],
     [2U],
-    Int8Values([-128, 127]),
+    Int8Values([-128, 127, -128, 127]),
     fill_value=Int8Values([0]),
     filters=[ScaleOffset(0)],
   )
-  let result = try {
-    writer.encode() |> ignore
-    None
-  } catch {
-    error => Some(error)
-  }
-  assert_eq(
-    result,
-    Some(
-      UnsupportedFeature("scale-offset automatic bits require full precision"),
-    ),
+  writer.add_chunked_dataset(
+    "/i64",
+    [4UL],
+    [2U],
+    Int64Values([-(1L << 63), (1L << 63) - 1L, -(1L << 63), (1L << 63) - 1L]),
+    fill_value=Int64Values([0L]),
+    filters=[ScaleOffset(0)],
   )
+  writer.add_chunked_dataset(
+    "/f32",
+    [4UL],
+    [2U],
+    Float32Values([Float(-1.0e10), Float(1.0e10), Float(-1.0e10), Float(1.0e10)]),
+    fill_value=Float32Values([Float(-9.5)]),
+    filters=[ScaleOffset(0)],
+  )
+  writer.add_chunked_dataset(
+    "/f64",
+    [4UL],
+    [2U],
+    Float64Values([-1.0e20, 1.0e20, -1.0e20, 1.0e20]),
+    fill_value=Float64Values([-9.5]),
+    filters=[ScaleOffset(0)],
+  )
+  writer.add_chunked_dataset(
+    "/pipeline",
+    [4UL],
+    [2U],
+    Float32Values([Float(-1.0e10), Float(1.0e10), Float(-1.0e10), Float(1.0e10)]),
+    fill_value=Float32Values([Float(-9.5)]),
+    filters=[ScaleOffset(0), Deflate(6)],
+  )
+  let file = Hdf5File::parse(writer.encode())
+  assert_eq(integer_values(file.read_dataset("/i8")), [-128L, 127L, -128L, 127L])
+  assert_eq(integer_values(file.read_dataset("/i64")), [
+    -(1L << 63),
+    (1L << 63) - 1L,
+    -(1L << 63),
+    (1L << 63) - 1L,
+  ])
+  let f32_expected = [-1.0e10, 1.0e10, -1.0e10, 1.0e10]
+  assert_eq(float_values(file.read_dataset("/f32")), f32_expected)
+  assert_eq(float_values(file.read_dataset("/f64")), [
+    -1.0e20, 1.0e20, -1.0e20, 1.0e20,
+  ])
+  assert_eq(float_values(file.read_dataset("/pipeline")), f32_expected)
+  for path in ["/i8", "/i64", "/f32", "/f64", "/pipeline"] {
+    let records = relocation_chunk_records(file, path)
+    assert_eq(records.length(), 2)
+    for record in records {
+      assert_eq(record.mask, 1U)
+    }
+  }
 }
 
 ///|

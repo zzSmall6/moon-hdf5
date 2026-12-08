@@ -5846,6 +5846,156 @@ fn scaleoffset_finite64(value : Double) -> Bool {
 }
 
 ///|
+fn scaleoffset_float32_requires_full_precision(
+  data : Bytes,
+  digits : Int32,
+  fill : Bytes,
+) -> Bool raise Hdf5Error {
+  guard data.length() % 4 == 0 && fill.length() == 4 else {
+    raise InvalidField("invalid float32 scale-offset writer chunk")
+  }
+  guard digits >= 0 && digits <= 38 else {
+    raise InvalidArgument("invalid float32 scale-offset decimal digits")
+  }
+  let count = data.length() / 4
+  let fill_value = Float::reinterpret_from_uint(fill.unsafe_read_uint32_le(0))
+  guard scaleoffset_finite32(fill_value) else { return false }
+  let factor = scaleoffset_float_factor32(digits)
+  let tolerance = @math.powf(Float(10.0), -Float::from_int(digits))
+  guard scaleoffset_finite32(factor) && scaleoffset_finite32(tolerance) else {
+    return false
+  }
+  let mut found = false
+  let mut minimum = Float(0.0)
+  let mut maximum = Float(0.0)
+  for index in 0..<count {
+    let value = Float::reinterpret_from_uint(
+      data.unsafe_read_uint32_le(index * 4),
+    )
+    guard scaleoffset_finite32(value) else { return false }
+    if Float::abs(value - fill_value) < tolerance {
+      continue
+    }
+    if !found {
+      minimum = value
+      maximum = value
+      found = true
+    } else {
+      if value < minimum {
+        minimum = value
+      }
+      if value > maximum {
+        maximum = value
+      }
+    }
+  }
+  let difference = maximum * factor - minimum * factor
+  guard scaleoffset_finite32(difference) && difference >= Float(0.0) else {
+    return false
+  }
+  if difference.to_double() >= 9223372036854775808.0 {
+    return true
+  }
+  let rounded_difference = scaleoffset_round_away(difference.to_double())
+  guard rounded_difference >= 0L else { return false }
+  let span = rounded_difference.reinterpret_as_uint64() + 1UL
+  scaleoffset_ceil_log2(span + 1UL) >= 32
+}
+
+///|
+fn scaleoffset_float64_requires_full_precision(
+  data : Bytes,
+  digits : Int32,
+  fill : Bytes,
+) -> Bool raise Hdf5Error {
+  guard data.length() % 8 == 0 && fill.length() == 8 else {
+    raise InvalidField("invalid float64 scale-offset writer chunk")
+  }
+  guard digits >= 0 && digits <= 308 else {
+    raise InvalidArgument("invalid float64 scale-offset decimal digits")
+  }
+  let count = data.length() / 8
+  let fill_value = fill.unsafe_read_uint64_le(0).reinterpret_as_double()
+  guard scaleoffset_finite64(fill_value) else { return false }
+  let factor = scaleoffset_float_factor64(digits)
+  let tolerance = @math.pow(10.0, -Double::from_int(digits))
+  guard scaleoffset_finite64(factor) && scaleoffset_finite64(tolerance) else {
+    return false
+  }
+  let mut found = false
+  let mut minimum = 0.0
+  let mut maximum = 0.0
+  for index in 0..<count {
+    let value = data.unsafe_read_uint64_le(index * 8).reinterpret_as_double()
+    guard scaleoffset_finite64(value) else { return false }
+    if Double::abs(value - fill_value) < tolerance {
+      continue
+    }
+    if !found {
+      minimum = value
+      maximum = value
+      found = true
+    } else {
+      if value < minimum {
+        minimum = value
+      }
+      if value > maximum {
+        maximum = value
+      }
+    }
+  }
+  let difference = maximum * factor - minimum * factor
+  guard scaleoffset_finite64(difference) && difference >= 0.0 else {
+    return false
+  }
+  if difference >= 9223372036854775808.0 {
+    return true
+  }
+  let rounded_difference = scaleoffset_round_away(difference)
+  guard rounded_difference >= 0L else { return false }
+  let span = rounded_difference.reinterpret_as_uint64() + 1UL
+  scaleoffset_ceil_log2(span + 1UL) >= 64
+}
+
+///|
+fn scaleoffset_requires_full_precision(
+  data : Bytes,
+  scale : Int32,
+  element_size : Int32,
+  datatype_class : Int32,
+  signed : Bool,
+  fill : Bytes,
+) -> Bool raise Hdf5Error {
+  if datatype_class == 1 {
+    if element_size == 4 {
+      return scaleoffset_float32_requires_full_precision(data, scale, fill)
+    }
+    if element_size == 8 {
+      return scaleoffset_float64_requires_full_precision(data, scale, fill)
+    }
+    return false
+  }
+  let bits = element_size * 8
+  if scale == bits {
+    return false
+  }
+  let fill_raw = scaleoffset_read_raw(fill, 0, element_size)
+  let (min_raw, max_raw) = scaleoffset_min_max(
+    data, element_size, signed, fill_raw,
+  )
+  let value_mask = scaleoffset_bit_mask(element_size)
+  let difference = (max_raw - min_raw) & value_mask
+  if scale != 0 {
+    return false
+  }
+  if difference >= value_mask - 1UL {
+    true
+  } else {
+    scaleoffset_ceil_log2(difference + 2UL) >= bits
+  }
+}
+
+///|
 fn scaleoffset_write_packed_chunk(
   minbits : Int32,
   min_raw : UInt64,
@@ -6123,8 +6273,11 @@ fn encode_scaleoffset_chunk(
   let value_mask = scaleoffset_bit_mask(element_size)
   let difference = (max_raw - min_raw) & value_mask
   let minbits = if scale == 0 {
-    let span = difference + 1UL
-    let computed = scaleoffset_ceil_log2(span + 1UL)
+    let computed = if difference >= value_mask - 1UL {
+      bits
+    } else {
+      scaleoffset_ceil_log2(difference + 2UL)
+    }
     guard computed < bits else {
       raise UnsupportedFeature(
         "scale-offset automatic bits require full precision",
@@ -6317,7 +6470,7 @@ fn add_fletcher32(data : Bytes) -> Bytes {
 }
 
 ///|
-fn encode_chunk_filters(
+fn encode_chunk_filters_inner(
   data : Bytes,
   filters : Array[Hdf5WriteFilter],
   filter_mask : UInt32,
@@ -6326,11 +6479,33 @@ fn encode_chunk_filters(
   values : Hdf5WriteValues,
   fill : Bytes,
   custom_filters : Array[&Hdf5CustomFilter],
-) -> Bytes raise Hdf5Error {
+  full_precision_fallback : Bool,
+) -> (Bytes, UInt32) raise Hdf5Error {
   let expected_size = data.length()
   let mut output = data
+  let mut active_mask = filter_mask
   for index in 0..<filters.length() {
     if (filter_mask & (1U << index)) != 0U {
+      continue
+    }
+    let skip_scaleoffset = if full_precision_fallback {
+      match filters[index] {
+        ScaleOffset(minbits) => {
+          let (size, signed, datatype_class) = writer_scaleoffset_layout(values)
+          guard size == element_size else {
+            raise InvalidField("scale-offset datatype size mismatch")
+          }
+          scaleoffset_requires_full_precision(
+            output, minbits, size, datatype_class, signed, fill,
+          )
+        }
+        _ => false
+      }
+    } else {
+      false
+    }
+    if skip_scaleoffset {
+      active_mask = active_mask | (1U << index)
       continue
     }
     output = match filters[index] {
@@ -6368,7 +6543,41 @@ fn encode_chunk_filters(
       }
     }
   }
-  output
+  (output, active_mask)
+}
+
+///|
+fn encode_chunk_filters(
+  data : Bytes,
+  filters : Array[Hdf5WriteFilter],
+  filter_mask : UInt32,
+  element_size : Int32,
+  datatype : Datatype,
+  values : Hdf5WriteValues,
+  fill : Bytes,
+  custom_filters : Array[&Hdf5CustomFilter],
+) -> Bytes raise Hdf5Error {
+  encode_chunk_filters_inner(
+    data, filters, filter_mask, element_size, datatype, values, fill, custom_filters,
+    false,
+  ).0
+}
+
+///|
+fn encode_writer_chunk_filters(
+  data : Bytes,
+  filters : Array[Hdf5WriteFilter],
+  filter_mask : UInt32,
+  element_size : Int32,
+  datatype : Datatype,
+  values : Hdf5WriteValues,
+  fill : Bytes,
+  custom_filters : Array[&Hdf5CustomFilter],
+) -> (Bytes, UInt32) raise Hdf5Error {
+  encode_chunk_filters_inner(
+    data, filters, filter_mask, element_size, datatype, values, fill, custom_filters,
+    true,
+  )
 }
 
 ///|
@@ -6462,7 +6671,7 @@ fn encode_source_chunk_entry(
   vlen_address_size~ : Int32 = 0,
 ) -> EncodedChunkEntry raise Hdf5Error {
   let coordinates = writer_chunk_coordinates(chunk_index, grid, order)
-  let filter_mask = dataset_chunk_filter_mask(dataset, coordinates)
+  let mut filter_mask = dataset_chunk_filter_mask(dataset, coordinates)
   let (offsets, dimensions) = match
     writer_chunk_edge_shape(dataset, chunk_index, grid, order, chunk_dimensions) {
     Some(shape) => shape
@@ -6548,7 +6757,7 @@ fn encode_source_chunk_entry(
   }
   let mut stored_size = 0
   let data = if allocated {
-    let filtered = encode_chunk_filters(
+    let (filtered, effective_mask) = encode_writer_chunk_filters(
       chunk.unsafe_reinterpret_as_bytes(),
       filters,
       filter_mask,
@@ -6558,6 +6767,7 @@ fn encode_source_chunk_entry(
       fill,
       custom_filters,
     )
+    filter_mask = effective_mask
     stored_size = filtered.length()
     if include_data {
       filtered
@@ -6804,12 +7014,12 @@ fn encode_dataset_chunks(
   let entries : Array[EncodedChunkEntry] = []
   for index in 0..<chunk_count {
     let coordinates = writer_chunk_coordinates(index, grid, order)
-    let filter_mask = dataset_chunk_filter_mask(dataset, coordinates)
-    let data = if allocated[index] {
-      encode_chunk_filters(
+    let initial_mask = dataset_chunk_filter_mask(dataset, coordinates)
+    let (data, filter_mask) = if allocated[index] {
+      encode_writer_chunk_filters(
         chunk_buffers[index].unsafe_reinterpret_as_bytes(),
         filters,
-        filter_mask,
+        initial_mask,
         encoded.element_size,
         writer_values_datatype(dataset.values),
         dataset.values,
@@ -6817,7 +7027,7 @@ fn encode_dataset_chunks(
         custom_filters,
       )
     } else {
-      b""
+      (b"", initial_mask)
     }
     entries.push({
       allocated: allocated[index],

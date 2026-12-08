@@ -721,6 +721,40 @@ def verify_file(path: Path) -> None:
             (1, 0, b"deflate"),
         ]
         assert records[0][2][:8] == (0, 2, 3, 1, 4, 0, 0, 1)
+        full_precision_scaleoffset = [
+            (
+                "types/scaleoffset_i32_auto_full",
+                [-2147483648, 2147483647, -2147483648, 2147483647],
+                np.dtype("<i4"),
+            ),
+            (
+                "types/scaleoffset_f32_auto_full",
+                [-1.0e10, 1.0e10, -1.0e10, 1.0e10],
+                np.dtype("<f4"),
+            ),
+            (
+                "types/scaleoffset_f64_auto_full",
+                [-1.0e20, 1.0e20, -1.0e20, 1.0e20],
+                np.dtype("<f8"),
+            ),
+        ]
+        for name, expected, dtype in full_precision_scaleoffset:
+            dataset = handle[name]
+            np.testing.assert_array_equal(dataset[:], expected)
+            assert dataset.dtype == dtype
+            (filter_id, flags, parameters, filter_name), = filter_records(
+                dataset
+            )
+            assert (filter_id, flags, filter_name) == (
+                6,
+                1,
+                b"scaleoffset",
+            )
+            assert parameters[1] == 0
+            assert parameters[4] == dtype.itemsize
+            for index in range(dataset.id.get_num_chunks()):
+                info = dataset.id.get_chunk_info(index)
+                assert info.filter_mask == 1
         nbit_padded = handle["types/nbit_padded"]
         np.testing.assert_array_equal(
             nbit_padded[:], [-2048, -7, 0, 7, 2047, 300, -300]

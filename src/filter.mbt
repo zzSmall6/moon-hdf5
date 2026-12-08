@@ -782,8 +782,10 @@ fn decode_scaleoffset(
   let reader = Reader::new(data)
   let minbits = reader.read_u32_le().reinterpret_as_int()
   let minval_size = data[4].to_int()
+  let element_bit_count = element_size * 8
+  let full_precision = minbits == element_bit_count
   guard minbits >= 0 &&
-    minbits < element_size * 8 &&
+    (minbits < element_bit_count || full_precision) &&
     minval_size >= 0 &&
     minval_size <= 8 &&
     (!is_float || minval_size >= element_size) else {
@@ -793,9 +795,31 @@ fn decode_scaleoffset(
   for index in 0..<minval_size {
     minval = minval | (data[5 + index].to_uint64() << (index * 8))
   }
+  if full_precision {
+    guard data.length() - 21 >= expected_size else {
+      raise InvalidField("truncated full-precision scale-offset chunk")
+    }
+    let output = FixedArray::make(expected_size, b'\x00')
+    let count = expected_size / element_size
+    for element in 0..<count {
+      let value = scaleoffset_read_raw(
+        data,
+        21 + element * element_size,
+        element_size,
+      )
+      scaleoffset_write_scalar(
+        output,
+        element * element_size,
+        element_size,
+        order,
+        value,
+      )
+    }
+    return output.unsafe_reinterpret_as_bytes()
+  }
   let count = expected_size / element_size
-  let element_bits = minbits.to_int64()
-  let total_bits = count.to_int64() * element_bits
+  let packed_bits = minbits.to_int64()
+  let total_bits = count.to_int64() * packed_bits
   guard total_bits >= 0 &&
     total_bits <= 0x7FFFFFFF &&
     (total_bits + 7) / 8 <= (data.length() - 21).to_int64() else {

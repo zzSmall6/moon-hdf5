@@ -362,6 +362,39 @@ test "floating scale-offset chunks decode f32 f64 byte orders and pipelines" {
 }
 
 ///|
+test "full-precision scale-offset chunks decode headers byte orders and pipelines" {
+  let file = Hdf5File::parse(
+    @fs.read_file_to_bytes("testdata/scaleoffset_full.h5"),
+  )
+  let int32_full = [-2147483648L, 2147483647L, -2147483648L, 2147483647L]
+  assert_eq(integer_values(file.read_dataset("/int32_auto_full")), int32_full)
+  assert_eq(integer_values(file.read_dataset("/int16_be_auto_full")), [
+    -32768L, 32767L, -32768L, 32767L,
+  ])
+  let float32_full = [-1.0e10, 1.0e10, -1.0e10, 1.0e10]
+  assert_eq(float_values(file.read_dataset("/float32_auto_full")), float32_full)
+  assert_eq(
+    float_values(file.read_dataset("/float32_be_auto_full")),
+    float32_full,
+  )
+  assert_eq(float_values(file.read_dataset("/float64_auto_full")), [
+    -1.0e20, 1.0e20, -1.0e20, 1.0e20,
+  ])
+  assert_eq(
+    float_values(file.read_dataset("/float32_pipeline_full")),
+    float32_full,
+  )
+  let selected = file.read_dataset_selection(
+    "/float32_be_auto_full",
+    Hyperslab([1UL], [2UL], [1UL]),
+  )
+  match selected.values {
+    Floats(values) => assert_eq(values, [1.0e10, -1.0e10])
+    _ => abort("expected full-precision scale-offset selection")
+  }
+}
+
+///|
 test "malformed scale-offset headers are rejected" {
   let parameters : Array[UInt32] = [
     2U, 0U, 1U, 0U, 4U, 1U, 0U, 1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
@@ -392,4 +425,20 @@ test "malformed scale-offset headers are rejected" {
     error => Some(error)
   }
   assert_true(float_error is Some(UnsupportedFeature(_)))
+  let full_parameters : Array[UInt32] = [
+    0U, 0U, 1U, 1U, 4U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+  ]
+  let truncated_full = try {
+    decode_scaleoffset(
+      b"\x20\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+      { id: 6, parameters: full_parameters, decoder: None, },
+      4,
+      4,
+    )
+    |> ignore
+    None
+  } catch {
+    error => Some(error)
+  }
+  assert_true(truncated_full is Some(InvalidField(_)))
 }

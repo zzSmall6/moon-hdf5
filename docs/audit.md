@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 605 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 606 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -65,8 +65,9 @@ Sparse 16 GB logical extents are resized with a 1 GB process address-space
 limit, checking untouched stored bytes, discarded-value fills and HDF5 rewrites.
 Filter-probe regressions check boundary-only decoding, v2 size-field widening
 and input/free-space preservation after a mid-operation encoder failure.
-Numeric checks cover little-/big-endian integers/floats, scale-offset and exact
-NaN payload/signed-zero bits through lossless filtered shrink/regrow.
+Numeric checks cover little-/big-endian integers/floats, scale-offset headers
+and full-precision raw payloads, and exact NaN payload/signed-zero bits through
+lossless filtered shrink/regrow.
 
 ## Post-release dataspace validation
 
@@ -294,6 +295,31 @@ allocation when growth starts from a zero extent.
 type, exact free-space accounting, relocation, shape changes, fill values,
 continued dataset creation and live-neighbour preservation with HDF5 1.14.6.
 The registry remains at 0.4.4; no publication accompanies this work.
+
+## Post-release full-precision scale-offset
+
+HDF5 1.14.6 writes automatic integer, f32 and f64 scale-offset chunks as a
+21-byte parameter header followed by native-order raw values when quantization
+needs the complete storage width. Its decoder rejects that same representation,
+so the 1.14.6 writer can produce chunks its reader cannot open. moon-hdf5 now
+decodes those headers for both byte orders and for downstream lossless filters.
+
+Writer detection covers automatic integer spans, including full-range 64-bit
+values, plus f32/f64 decimal scaling whose computed minimum bits consume the
+datatype width. Such chunks keep raw values, set the scale-offset bit in the
+per-chunk filter mask, and still apply later deflate/Fletcher stages. HDF5
+1.14.6 therefore reads the values normally while retaining the declared
+scale-offset pipeline.
+
+One regression extends the suite from 605 to 606 tests per target.
+`scaleoffset_full.h5` contains HDF5-generated integer, f32 and f64 cases at both
+byte orders and a deflate pipeline. The reader test covers values, selections,
+fill-aware chunks and byte-order conversion; writer tests cover integer and
+floating full-width fallback, pipeline masks and 64-bit full-range spans.
+`verify_scaleoffset_full_fixture.py` independently checks each canonical
+header and raw payload with HDF5 1.14.6, and `verify_writer_output.py` reads the
+writer's skip-mask chunks through that same HDF5 build. The registry remains at
+0.4.4; no publication accompanies this work.
 
 ## Migration and retained boundaries
 

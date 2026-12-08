@@ -220,6 +220,16 @@ else
 fi
 
 if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Full-precision scale-offset fixture verification skipped (SKIP_H5PY=1)"
+elif [ ! -f testdata/scaleoffset_full.h5 ]; then
+  echo "Missing required full-precision scale-offset fixture" >&2
+  exit 1
+else
+  "$python" scripts/verify_scaleoffset_full_fixture.py \
+    testdata/scaleoffset_full.h5
+fi
+
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> N-bit fixture verification skipped (SKIP_H5PY=1)"
 elif [ ! -f testdata/nbit_filters.h5 ]; then
   echo "Missing required N-bit fixture" >&2

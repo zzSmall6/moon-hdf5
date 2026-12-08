@@ -903,6 +903,35 @@ fn run(args : Array[String]) -> Int32 {
       fill_value=Float32Values([Float(-9.5)]),
       filters=[ScaleOffset(2), Deflate(6)],
     )
+    writer.add_chunked_dataset(
+      "/types/scaleoffset_i32_auto_full",
+      [4UL],
+      [2U],
+      Int32Values([-2147483648, 2147483647, -2147483648, 2147483647]),
+      fill_value=Int32Values([0]),
+      filters=[ScaleOffset(0)],
+    )
+    writer.add_chunked_dataset(
+      "/types/scaleoffset_f32_auto_full",
+      [4UL],
+      [2U],
+      Float32Values([
+        Float(-1.0e10),
+        Float(1.0e10),
+        Float(-1.0e10),
+        Float(1.0e10),
+      ]),
+      fill_value=Float32Values([Float(-9.5)]),
+      filters=[ScaleOffset(0)],
+    )
+    writer.add_chunked_dataset(
+      "/types/scaleoffset_f64_auto_full",
+      [4UL],
+      [2U],
+      Float64Values([-1.0e20, 1.0e20, -1.0e20, 1.0e20]),
+      fill_value=Float64Values([-9.5]),
+      filters=[ScaleOffset(0)],
+    )
     let nbit_i32 = @lib.Datatype::write_integer(true, 4, precision=12, offset=4)
     writer.add_chunked_dataset(
       "/types/nbit_padded",

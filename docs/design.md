@@ -36,10 +36,14 @@ checksums. Missing or undefined chunks use the effective fill value, including
 undefined and `FILL_TIME_NEVER` policies.
 
 Filters use one pipeline model: shuffle, deflate, Fletcher32, N-bit, integer
-scale-offset and f32/f64 decimal scale-offset. Per-chunk masks follow filter
-order. N-bit decoding restores declared precision and padding bits. Caller
-filters implement `Hdf5CustomFilter`; the same registry can decode dataset
-chunks and fractal-heap metadata. Pipeline output size and bounds are validated.
+scale-offset and f32/f64 decimal scale-offset. Full-width automatic
+scale-offset headers are decoded as native-order raw payloads and converted to
+dataset byte order. On write, the same case leaves values raw and sets the
+chunk's filter-mask bit, avoiding the header form that HDF5 1.14.6 emits but
+cannot decode. Per-chunk masks follow filter order. N-bit decoding restores
+declared precision and padding bits. Caller filters implement
+`Hdf5CustomFilter`; the same registry can decode dataset chunks and
+fractal-heap metadata. Pipeline output size and bounds are validated.
 
 Datatype decoding recursively handles fixed-point (including arbitrary precision
 through `BigInt`), IEEE and extended floats, fixed/vlen strings, compound, enum,
@@ -181,7 +185,8 @@ Typed creation and editing methods convert memory values before the normal
 writer validation and encoding, so contiguous, compact, chunked, external and
 virtual layouts share the same conversion rules.
 
-Built-in filters cover shuffle, deflate, Fletcher32, N-bit and scale-offset.
+Built-in filters cover shuffle, deflate, Fletcher32, N-bit and scale-offset,
+including automatic full-precision fallback through per-chunk skip masks.
 Caller filters are registered before use, receive the chunk parameters and
 may change the stored size. Per-chunk masks are keyed by chunk-grid coordinates,
 so resize and append do not move masks between logical chunks.
