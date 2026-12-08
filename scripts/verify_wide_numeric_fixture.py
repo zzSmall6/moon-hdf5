@@ -125,6 +125,8 @@ def verify(path: Path) -> None:
                 raise AssertionError(f"{name}: expected {expected}, found {actual}")
         for name in [
             "float128",
+            "ieee_f128_le",
+            "ieee_f128_be",
             "float80_le",
             "float80_be",
             "float_implied_wide",

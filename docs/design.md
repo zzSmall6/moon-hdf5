@@ -50,7 +50,8 @@ declared precision and padding bits. Caller filters implement
 fractal-heap metadata. Pipeline output size and bounds are validated.
 
 Datatype decoding recursively handles fixed-point (including arbitrary precision
-through `BigInt`), IEEE and extended floats, fixed/vlen strings, compound, enum,
+through `BigInt`), IEEE binary16/32/64/128 and extended floats, fixed/vlen
+strings, compound, enum,
 array, time, bitfield, opaque, sequence, reference and complex classes.
 Fixed-point values honor byte order, offset, precision, sign extension and
 padding. Variable-length values fetch global-heap objects on demand.
@@ -177,8 +178,10 @@ extensible-array index for one unlimited axis and a v2 B-tree for multiple
 unlimited axes. The v2 tree is bulk-built from the final chunk set. Source-backed
 chunks use the same indexes but keep only per-chunk sizes during planning.
 
-Numeric output covers signed/unsigned integers, IEEE float16/32/64 and x87
-80-bit extended floats in either byte order. Structured encoding recursively
+Numeric output covers signed/unsigned integers, IEEE float16/32/64/128 and x87
+80-bit extended floats in either byte order. IEEE binary128 values are widened
+from the writer's `Double` value model without introducing wider input
+precision. Structured encoding recursively
 validates compounds, enums, arrays, sequences, variable-length values and
 references. Variable-length strings and sequences use 16-byte descriptors and
 shared global heaps. References resolve after final layout, so forward targets

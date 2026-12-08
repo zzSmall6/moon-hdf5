@@ -242,6 +242,7 @@ pub fn Datatype::write_enum(Self, Array[EnumMember]) -> Self raise Hdf5Error
 pub fn Datatype::write_fixed_string(Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_float(Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_float_with_order(Int32, Bool) -> Self raise Hdf5Error
+pub fn Datatype::write_ieee_float128(little_endian? : Bool) -> Self
 pub fn Datatype::write_integer(Bool, Int32, precision? : Int32, offset? : Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_integer_with_order(Bool, Int32, Bool, precision? : Int32, offset? : Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_object_reference() -> Self

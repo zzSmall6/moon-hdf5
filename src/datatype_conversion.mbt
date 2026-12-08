@@ -315,7 +315,9 @@ fn conversion_integer_layout(datatype : Datatype) -> Datatype? {
 
 ///|
 fn conversion_float_target_supported(datatype : Datatype) -> Bool {
-  is_ieee_float_layout(datatype) || is_x87_float_layout(datatype)
+  is_ieee_float_layout(datatype) ||
+  is_ieee_float128_layout(datatype) ||
+  is_x87_float_layout(datatype)
 }
 
 ///|
@@ -754,7 +756,7 @@ fn conversion_round_float(
     } else {
       number
     }
-  } else if is_x87_float_layout(target) {
+  } else if is_ieee_float128_layout(target) || is_x87_float_layout(target) {
     number
   } else {
     raise UnsupportedFeature(

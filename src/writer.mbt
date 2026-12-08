@@ -150,14 +150,17 @@ pub fn Datatype::write_integer_with_order(
 }
 
 ///|
-/// Creates a standard little-endian IEEE floating-point datatype.
+/// Creates a little-endian IEEE binary16/32/64 floating-point datatype, or an
+/// x87 extended datatype for widths 10 and 16. Use `write_ieee_float128` for
+/// IEEE binary128 with 16-byte storage.
 pub fn Datatype::write_float(size : Int32) -> Datatype raise Hdf5Error {
   Datatype::write_float_with_order(size, true)
 }
 
 ///|
-/// Creates an IEEE floating-point datatype with an explicit byte order for
-/// structured writes.
+/// Creates an IEEE binary16/32/64 floating-point datatype with an explicit
+/// byte order for structured writes. Widths 10 and 16 select the x87 extended
+/// layout; use `write_ieee_float128` for IEEE binary128.
 pub fn Datatype::write_float_with_order(
   size : Int32,
   little_endian : Bool,
@@ -212,6 +215,24 @@ pub fn Datatype::write_float_with_order(
         float_normalization: 2,
         bit_precision: 80,
       }
+  }
+}
+
+///|
+/// Creates an IEEE binary128 floating-point datatype. Values supplied through
+/// `FloatingPoint` originate as `Double` and are widened exactly; wider input
+/// precision is not representable through the writer's value model.
+pub fn Datatype::write_ieee_float128(little_endian~ : Bool = true) -> Datatype {
+  let datatype = writer_datatype(1, 16, little_endian~, bit_precision=128)
+  {
+    ..datatype,
+    float_sign_position: 127,
+    float_exponent_position: 112,
+    float_exponent_size: 15,
+    float_mantissa_position: 0,
+    float_mantissa_size: 112,
+    float_exponent_bias: 16383,
+    float_normalization: 2,
   }
 }
 
@@ -1416,6 +1437,7 @@ fn validate_writer_datatype(
       guard datatype.size == 2 ||
         datatype.size == 4 ||
         datatype.size == 8 ||
+        is_ieee_float128_layout(datatype) ||
         is_x87_float_layout(datatype) else {
         raise InvalidArgument("writer floating-point datatype is unsupported")
       }
@@ -4259,6 +4281,24 @@ fn encode_float_datatype(size : Int32, little_endian~ : Bool = true) -> Bytes {
 }
 
 ///|
+fn encode_ieee_float128_datatype(little_endian~ : Bool = true) -> Bytes {
+  let buffer = @buffer.Buffer::Buffer(size_hint=20)
+  buffer.write_byte(b'\x11')
+  buffer.write_byte(if little_endian { b'\x20' } else { b'\x21' })
+  buffer.write_byte(b'\x7f')
+  buffer.write_byte(b'\x00')
+  buffer.write_uint_le(16U)
+  buffer.write_uint16_le(0)
+  buffer.write_uint16_le(128)
+  buffer.write_byte(b'\x70')
+  buffer.write_byte(b'\x0f')
+  buffer.write_byte(b'\x00')
+  buffer.write_byte(b'\x70')
+  buffer.write_uint_le(16383U)
+  buffer.to_bytes()
+}
+
+///|
 fn encode_x87_float_datatype(size : Int32, little_endian~ : Bool) -> Bytes {
   let buffer = @buffer.Buffer::Buffer(size_hint=20)
   buffer.write_byte(b'\x11')
@@ -4327,6 +4367,45 @@ fn encode_x87_float_value(
       buffer.write_byte(((significand >> shift) & 0xFFUL).to_byte())
     }
   }
+}
+
+///|
+fn encode_ieee_float128_value(
+  buffer : @buffer.Buffer,
+  number : Double,
+  little_endian : Bool,
+) -> Unit raise Hdf5Error {
+  let bits = number.reinterpret_as_uint64()
+  let sign = (bits >> 63) & 1UL
+  let exponent = ((bits >> 52) & 0x7FFUL).to_int()
+  let fraction = bits & 0xFFFFFFFFFFFFFUL
+  let zero = @bigint.BigInt::from_int(0)
+  let mut exponent128 = 0
+  let mut fraction128 = zero
+  if exponent == 0x7FF {
+    exponent128 = 0x7FFF
+    if fraction != 0UL {
+      fraction128 = @bigint.BigInt::from_uint64(fraction).shl(60)
+    }
+  } else if exponent == 0 && fraction == 0UL {
+    ()
+  } else if exponent == 0 {
+    let mut highest = 51
+    while highest > 0 && (fraction & (1UL << highest)) == 0UL {
+      highest = highest - 1
+    }
+    exponent128 = highest + 15309
+    let remaining = fraction & ((1UL << highest) - 1UL)
+    fraction128 = @bigint.BigInt::from_uint64(remaining).shl(112 - highest)
+  } else {
+    exponent128 = exponent + 15360
+    fraction128 = @bigint.BigInt::from_uint64(fraction).shl(60)
+  }
+  let raw = @bigint.BigInt::from_uint64(sign)
+    .shl(127)
+    .lor(@bigint.BigInt::from_int(exponent128).shl(112))
+    .lor(fraction128)
+  write_big_integer_width(buffer, raw, 16, false, little_endian~)
 }
 
 ///|
@@ -4455,7 +4534,9 @@ fn encode_writer_datatype(
         bit_precision=datatype.bit_precision,
       )
     1 =>
-      if datatype.size == 10 || datatype.size == 16 {
+      if is_ieee_float128_layout(datatype) {
+        encode_ieee_float128_datatype(little_endian=datatype.little_endian)
+      } else if datatype.size == 10 || datatype.size == 16 {
         encode_x87_float_datatype(
           datatype.size,
           little_endian=datatype.little_endian,
@@ -4708,7 +4789,9 @@ fn encode_structured_value(
     1 =>
       match value {
         FloatingPoint(number) =>
-          if datatype.size == 10 || datatype.size == 16 {
+          if is_ieee_float128_layout(datatype) {
+            encode_ieee_float128_value(buffer, number, datatype.little_endian)
+          } else if datatype.size == 10 || datatype.size == 16 {
             encode_x87_float_value(
               buffer,
               number,

@@ -22,6 +22,7 @@ fn datatype_semantically_equal(left : Datatype, right : Datatype) -> Bool {
   }
   if left.class == 1 {
     let compatible = (is_ieee_float_layout(left) && is_ieee_float_layout(right)) ||
+      (is_ieee_float128_layout(left) && is_ieee_float128_layout(right)) ||
       (is_x87_float_layout(left) && is_x87_float_layout(right))
     if !compatible {
       return false

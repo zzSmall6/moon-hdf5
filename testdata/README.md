@@ -118,7 +118,7 @@ verifies the committed files.
 | `group_storage.h5`, `attribute_storage.h5` | Empty/compact/dense groups and attributes, with and without creation order |
 | `fill_v2.h5`, `fill_v3.h5`, `contiguous_fill_v*.h5` | Fill-message versions, unallocated and partially allocated contiguous storage |
 | `numeric_layouts.h5` | Integer widths/byte orders, IEEE float16/32/64, nonstandard precision/offset/padding and normalized binary floats |
-| `wide_numeric.h5` | 16-byte signed/unsigned integers, bit-offset integers, x87 80-bit and wide implied/explicit-MSB floats, and big-endian variants |
+| `wide_numeric.h5` | 16-byte signed/unsigned integers, bit-offset integers, IEEE binary128, x87 80-bit and wide implied/explicit-MSB floats, and big-endian variants |
 | `nested_vlen.h5` | Vlen strings used as the base of vlen sequences in contiguous and chunked datasets and a root attribute |
 | `scaleoffset.h5` | Integer and f32/f64 decimal scale-offset, big-endian values, fill markers, fixed-width no-op and pipeline cases |
 | `scaleoffset_full.h5` | HDF5 1.14.6 automatic full-width integer/f32/f64 scale-offset headers, big-endian values and a deflate pipeline |

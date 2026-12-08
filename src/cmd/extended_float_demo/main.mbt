@@ -34,6 +34,16 @@ fn run(args : Array[String]) -> Int32 {
         )
       }
     }
+    for little_endian in [true, false] {
+      writer.add_dataset(
+        "/ieee_f128_" + (if little_endian { "le" } else { "be" }),
+        [7UL],
+        StructuredValues(
+          @lib.Datatype::write_ieee_float128(little_endian~),
+          extended_float_values(),
+        ),
+      )
+    }
     @fs.write_bytes_to_file(args[1], writer.encode())
     println("wrote " + args[1])
     0

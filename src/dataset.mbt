@@ -338,6 +338,22 @@ fn is_ieee_float_layout(datatype : Datatype) -> Bool {
 }
 
 ///|
+/// Recognizes the IEEE binary128 layout used by HDF5 for quad-precision
+/// floating-point values.
+fn is_ieee_float128_layout(datatype : Datatype) -> Bool {
+  datatype.size == 16 &&
+  datatype.float_sign_position == 127 &&
+  datatype.float_exponent_position == 112 &&
+  datatype.float_exponent_size == 15 &&
+  datatype.float_mantissa_position == 0 &&
+  datatype.float_mantissa_size == 112 &&
+  datatype.float_exponent_bias == 16383 &&
+  datatype.float_normalization == 2 &&
+  datatype.bit_offset == 0 &&
+  datatype.bit_precision == 128
+}
+
+///|
 /// Recognizes the x87 80-bit extended layout used by HDF5 1.14.6 for
 /// `long double`, including 16-byte storage with six trailing padding bytes.
 fn is_x87_float_layout(datatype : Datatype) -> Bool {
@@ -433,7 +449,7 @@ fn big_significand_to_double(
 ///|
 /// Decodes a floating-point value whose storage or field layout is not one of
 /// the standard 2/4/8-byte IEEE layouts. Explicit-integer-bit formats such as
-/// x86 extended precision and wider IEEE formats are converted to `Double`.
+/// x86 extended precision and IEEE binary128 are converted to `Double`.
 fn read_big_float_value(
   bytes : Bytes,
   offset : Int32,

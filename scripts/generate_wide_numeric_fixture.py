@@ -34,6 +34,22 @@ def _create_raw(file_id, name: str, datatype, rows: list[bytes]) -> None:
         space.close()
 
 
+def _create_converted(file_id, name: str, datatype, values) -> None:
+    space = h5py.h5s.create_simple((len(values),))
+    dataset = h5py.h5d.create(file_id, name.encode(), datatype, space)
+    try:
+        payload = np.asarray(values, dtype=np.longdouble)
+        dataset.write(
+            h5py.h5s.ALL,
+            h5py.h5s.ALL,
+            payload,
+            mtype=h5py.h5t.NATIVE_LDOUBLE,
+        )
+    finally:
+        dataset.close()
+        space.close()
+
+
 def _copy_integer(signed: bool, size: int, precision: int, offset: int = 0):
     base = h5py.h5t.py_create(np.dtype("int64" if signed else "uint64")).copy()
     base.set_size(size)
@@ -117,6 +133,18 @@ def generate(destination: Path) -> None:
             ]
             longdouble_rows = [np.longdouble(value).tobytes() for value in float_values]
             _create_raw(file.id, "float128", base, longdouble_rows)
+            _create_converted(
+                file.id,
+                "ieee_f128_le",
+                h5py.h5t.IEEE_F128LE,
+                float_values,
+            )
+            _create_converted(
+                file.id,
+                "ieee_f128_be",
+                h5py.h5t.IEEE_F128BE,
+                float_values,
+            )
 
             packed = base.copy()
             packed.set_size(10)

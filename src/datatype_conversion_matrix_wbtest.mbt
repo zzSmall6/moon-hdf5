@@ -460,6 +460,33 @@ test "extended floating capability remains conservative under strict mode" {
 }
 
 ///|
+test "IEEE binary128 widens doubles and remains conservative under strict mode" {
+  let strict = Hdf5ConversionOptions::strict()
+  let lossy = Hdf5ConversionOptions::lossy()
+  let float64_type = Datatype::write_float(8)
+  let float128_type = Datatype::write_ieee_float128()
+  assert_true(float64_type.can_convert_to(float128_type, options=strict))
+  assert_true(!float128_type.can_convert_to(float64_type, options=strict))
+  assert_true(float128_type.can_convert_to(float64_type, options=lossy))
+  assert_eq(
+    float64_type.convert_value(
+      FloatingPoint(1.5),
+      float128_type,
+      options=strict,
+    ),
+    FloatingPoint(1.5),
+  )
+  assert_eq(
+    float128_type.convert_value(
+      FloatingPoint(-2.25),
+      float64_type,
+      options=lossy,
+    ),
+    FloatingPoint(-2.25),
+  )
+}
+
+///|
 test "conversion capability has no strict or lossy false positives" {
   let numeric_types = matrix_integer_types() + matrix_float_types()
   let values : Array[DatasetValue] = [

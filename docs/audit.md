@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 610 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 612 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -67,7 +67,11 @@ Filter-probe regressions check boundary-only decoding, v2 size-field widening
 and input/free-space preservation after a mid-operation encoder failure.
 Numeric checks cover little-/big-endian integers/floats, scale-offset headers
 and full-precision raw payloads, and exact NaN payload/signed-zero bits through
-lossless filtered shrink/regrow.
+lossless filtered shrink/regrow. IEEE binary128 checks cover both byte orders,
+datasets and attributes, patch/re-patch lifecycle, strict/lossy conversion and
+HDF5-generated fixture input. The release gate additionally writes binary128
+datasets through `extended_float_demo` and verifies their type fields, byte
+order and values with HDF5 1.14.6.
 
 ## Post-release dataspace validation
 
@@ -341,6 +345,27 @@ The release gate runs `scaleoffset_patch_demo` and
 `verify_scaleoffset_patch_output.py`, which reads every patched dataset with
 HDF5 1.14.6 and checks exact values, raw/quantized filter masks and pipeline
 shape. The registry remains at 0.4.4; no publication accompanies this work.
+
+## Post-release IEEE binary128
+
+The reader already decoded arbitrary implied-MSB binary layouts through its
+wide floating-point path. This round gives IEEE binary128 a distinct writer
+datatype instead of conflating 16-byte storage with the x87 80-bit layout.
+`Datatype::write_ieee_float128` emits sign 127, exponent 112/15, mantissa
+0/112 and bias 16383 in either byte order. Values arrive as `Double` and are
+widened exactly, including signed zero, infinities, NaN payloads, subnormals
+and all finite double magnitudes; type-level strict conversion only permits
+binary128 to narrower floats in lossy mode.
+
+The writer accepts binary128 in structured datasets, attributes, fill values
+and patch paths. Semantic datatype comparison keeps 16-byte x87 and binary128
+distinct. Two tests extend the suite from 610 to 612 tests per target.
+`wide_numeric.h5` now contains HDF5-generated little- and big-endian
+`IEEE_F128LE`/`IEEE_F128BE` datasets, and the release gate independently reads
+writer output through HDF5 1.14.6. The writer value model remains limited to
+`Double`; binary128 is a storage/output widening, not a new higher-precision
+arithmetic type. The registry remains at 0.4.4; no publication accompanies
+this work.
 
 ## Migration and retained boundaries
 
