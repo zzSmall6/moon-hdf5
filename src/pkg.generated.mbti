@@ -561,6 +561,15 @@ pub fn Hdf5Resolver::selection_iterator(Self, String, DatasetSelection, Int32) -
 pub fn Hdf5Resolver::selection_iterator_as(Self, String, DatasetSelection, Int32, Datatype, options? : Hdf5ConversionOptions) -> DatasetSelectionConversionIterator raise Hdf5Error
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Hdf5SzipMode {
+  NearestNeighbor
+  EntropyCoding
+}
+pub fn Hdf5SzipMode::equal(Self, Self) -> Bool
+pub fn Hdf5SzipMode::not_equal(Self, Self) -> Bool
+pub fn Hdf5SzipMode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Hdf5VirtualMapping {
   source_file : String
   source_dataset : String
@@ -576,6 +585,7 @@ pub(all) enum Hdf5WriteFilter {
   Shuffle
   Deflate(Int32)
   Fletcher32
+  Szip(Hdf5SzipMode, Int32)
   Nbit
   ScaleOffset(Int32)
   Custom(Int32, Array[UInt32])

@@ -52,7 +52,9 @@ scaleoffset_full=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-full.XXXXXX")
 scaleoffset_narrow=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-narrow.XXXXXX")
 scaleoffset_v1=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1.XXXXXX")
 scaleoffset_v1_narrow=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1-narrow.XXXXXX")
-trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion" "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" "$scaleoffset_v1_narrow"; rm -rf "$external_references"' EXIT HUP INT TERM
+szip_output=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-szip.XXXXXX")
+szip_patched=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-szip-patched.XXXXXX")
+trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion" "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" "$scaleoffset_v1_narrow" "$szip_output" "$szip_patched"; rm -rf "$external_references"' EXIT HUP INT TERM
 moon run src/cmd/write_demo --target native -- "$output"
 
 python=${H5PY_PYTHON:-}
@@ -74,6 +76,23 @@ else
   fi
   "$python" -c 'import h5py; assert h5py.__version__ == "3.13.0" and h5py.version.hdf5_version == "1.14.6", "release gate requires h5py 3.13.0 / HDF5 1.14.6"'
   "$python" scripts/verify_writer_output.py "$output"
+fi
+
+echo "==> SZIP writer output"
+moon run src/cmd/szip_demo --target native -- "$szip_output"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> SZIP writer verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_szip_output.py "$szip_output"
+fi
+
+echo "==> SZIP patch output"
+moon run src/cmd/szip_patch_demo --target native -- \
+  testdata/szip_filters.h5 "$szip_patched"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> SZIP patch verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_szip_patch_output.py "$szip_patched"
 fi
 
 echo "==> Null dataspace output"

@@ -55,7 +55,7 @@ fn validate_custom_filter_id(id : Int32) -> Unit raise Hdf5Error {
   guard id >= 0 && id <= 65535 else {
     raise InvalidArgument("custom filter ID must fit in an HDF5 uint16")
   }
-  guard id != 1 && id != 2 && id != 3 && id != 6 else {
+  guard id != 1 && id != 2 && id != 3 && id != 4 && id != 6 else {
     raise InvalidArgument("custom filters cannot replace built-in filter IDs")
   }
 }

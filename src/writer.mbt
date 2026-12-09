@@ -566,6 +566,8 @@ pub(all) enum Hdf5WriteFilter {
   Shuffle
   Deflate(Int32)
   Fletcher32
+  /// Built-in SZIP compression and its pixels-per-block setting.
+  Szip(Hdf5SzipMode, Int32)
   /// Removes insignificant datatype bits before later filters are applied.
   Nbit
   /// Integer bits or decimal digits for floats; zero selects automatic bits for integers.
@@ -575,10 +577,24 @@ pub(all) enum Hdf5WriteFilter {
 }
 
 ///|
+/// Selects the SZIP nearest-neighbor or entropy-coding mode.
+#derive(Eq, @debug.Debug)
+pub(all) enum Hdf5SzipMode {
+  NearestNeighbor
+  EntropyCoding
+}
+
+///|
 pub extend Hdf5WriteFilter with Eq::{not_equal, equal}
 
 ///|
 pub extend Hdf5WriteFilter with @debug.Debug::{to_repr}
+
+///|
+pub extend Hdf5SzipMode with Eq::{not_equal, equal}
+
+///|
+pub extend Hdf5SzipMode with @debug.Debug::{to_repr}
 
 ///|
 /// Supplies logical dataset chunks in row-major order.
@@ -2758,6 +2774,7 @@ fn validate_write_filters(
   let mut saw_shuffle = false
   let mut saw_deflate = false
   let mut saw_fletcher = false
+  let mut saw_szip = false
   let mut saw_scaleoffset = false
   let mut saw_nbit = false
   let mut saw_any = false
@@ -2772,7 +2789,11 @@ fn validate_write_filters(
         saw_any = true
       }
       Deflate(level) => {
-        guard !saw_deflate && !saw_fletcher && level >= 0 && level <= 9 else {
+        guard !saw_deflate &&
+          !saw_fletcher &&
+          !saw_szip &&
+          level >= 0 &&
+          level <= 9 else {
           raise InvalidArgument("invalid deflate writer filter")
         }
         saw_deflate = true
@@ -2784,6 +2805,19 @@ fn validate_write_filters(
           raise InvalidArgument("duplicate Fletcher32 writer filter")
         }
         saw_fletcher = true
+        saw_any = true
+        saw_non_shuffle = true
+      }
+      Szip(_, pixels_per_block) => {
+        guard !saw_szip &&
+          !saw_deflate &&
+          !saw_fletcher &&
+          pixels_per_block > 0 &&
+          pixels_per_block <= 32 &&
+          pixels_per_block % 2 == 0 else {
+          raise InvalidArgument("invalid SZIP writer filter")
+        }
+        saw_szip = true
         saw_any = true
         saw_non_shuffle = true
       }
@@ -3020,6 +3054,25 @@ fn validate_writer_filters_for_values(
   }
   for filter in filters {
     match filter {
+      Szip(_, pixels_per_block) => {
+        let datatype = writer_values_datatype(values)
+        guard (datatype.class == 0 || datatype.class == 1) &&
+          (
+            datatype.size == 1 ||
+            datatype.size == 2 ||
+            datatype.size == 4 ||
+            datatype.size == 8
+          ) else {
+          raise UnsupportedFeature(
+            "SZIP writer supports 8, 16, 32, and 64-bit numeric datatypes",
+          )
+        }
+        guard pixels_per_block > 0 &&
+          pixels_per_block <= 32 &&
+          pixels_per_block % 2 == 0 else {
+          raise InvalidArgument("invalid SZIP pixels per block")
+        }
+      }
       Fletcher32 => {
         guard !contains_vlen else {
           raise UnsupportedFeature(
@@ -6454,10 +6507,58 @@ fn writer_chunk_element_count(
 }
 
 ///|
+fn szip_write_parameters(
+  mode : Hdf5SzipMode,
+  pixels_per_block : Int32,
+  datatype : Datatype,
+  element_size : Int32,
+  chunk_elements : Int32,
+  chunk_shape : Array[UInt32],
+) -> Array[UInt32] raise Hdf5Error {
+  guard pixels_per_block > 0 &&
+    pixels_per_block <= 32 &&
+    pixels_per_block % 2 == 0 else {
+    raise InvalidArgument("invalid SZIP pixels per block")
+  }
+  guard (datatype.class == 0 || datatype.class == 1) &&
+    element_size == datatype.size &&
+    (
+      element_size == 1 ||
+      element_size == 2 ||
+      element_size == 4 ||
+      element_size == 8
+    ) else {
+    raise UnsupportedFeature(
+      "SZIP writer supports 8, 16, 32, and 64-bit numeric datatypes",
+    )
+  }
+  let mut options_mask = 128U | 1U
+  options_mask = options_mask |
+    (match mode {
+      NearestNeighbor => 32U
+      EntropyCoding => 4U
+    })
+  options_mask = options_mask | (if datatype.little_endian { 8U } else { 16U })
+  let bits_per_pixel = element_size * 8
+  let pixels_per_scanline = szip_pixels_per_scanline(
+    chunk_elements, chunk_shape, pixels_per_block,
+  )
+  let parameters = [
+    options_mask,
+    pixels_per_block.reinterpret_as_uint(),
+    bits_per_pixel.reinterpret_as_uint(),
+    pixels_per_scanline.reinterpret_as_uint(),
+  ]
+  parse_szip_parameters(parameters) |> ignore
+  parameters
+}
+
+///|
 fn encode_filter_pipeline(
   filters : Array[Hdf5WriteFilter],
   element_size : Int32,
   chunk_elements : Int32,
+  chunk_shape : Array[UInt32],
   values : Hdf5WriteValues,
   fill : Bytes,
   custom_filters : Array[&Hdf5CustomFilter],
@@ -6483,6 +6584,18 @@ fn encode_filter_pipeline(
         buffer.write_uint16_le(3)
         buffer.write_uint16_le(0)
         buffer.write_uint16_le(0)
+      }
+      Szip(mode, pixels_per_block) => {
+        let datatype = writer_values_datatype(values)
+        let parameters = szip_write_parameters(
+          mode, pixels_per_block, datatype, element_size, chunk_elements, chunk_shape,
+        )
+        buffer.write_uint16_le(4)
+        buffer.write_uint16_le(0)
+        buffer.write_uint16_le(4)
+        for parameter in parameters {
+          buffer.write_uint_le(parameter)
+        }
       }
       Nbit => {
         let datatype = writer_values_datatype(values)
@@ -6586,6 +6699,7 @@ fn encode_chunk_filters_inner(
   filters : Array[Hdf5WriteFilter],
   filter_mask : UInt32,
   element_size : Int32,
+  chunk_shape : Array[UInt32],
   datatype : Datatype,
   values : Hdf5WriteValues,
   fill : Bytes,
@@ -6595,6 +6709,7 @@ fn encode_chunk_filters_inner(
   let expected_size = data.length()
   let mut output = data
   let mut active_mask = filter_mask
+  let chunk_elements = data.length() / element_size
   for index in 0..<filters.length() {
     if (filter_mask & (1U << index)) != 0U {
       continue
@@ -6623,6 +6738,12 @@ fn encode_chunk_filters_inner(
       Shuffle => shuffle_chunk(output, element_size)
       Deflate(level) => @zlib.zlib(output[:], level~)
       Fletcher32 => add_fletcher32(output)
+      Szip(mode, pixels_per_block) => {
+        let parameters = szip_write_parameters(
+          mode, pixels_per_block, datatype, element_size, chunk_elements, chunk_shape,
+        )
+        encode_szip_chunk(output, parameters)
+      }
       Nbit => {
         guard datatype.size == element_size &&
           output.length() % element_size == 0 else {
@@ -6663,14 +6784,15 @@ fn encode_writer_chunk_filters(
   filters : Array[Hdf5WriteFilter],
   filter_mask : UInt32,
   element_size : Int32,
+  chunk_shape : Array[UInt32],
   datatype : Datatype,
   values : Hdf5WriteValues,
   fill : Bytes,
   custom_filters : Array[&Hdf5CustomFilter],
 ) -> (Bytes, UInt32) raise Hdf5Error {
   encode_chunk_filters_inner(
-    data, filters, filter_mask, element_size, datatype, values, fill, custom_filters,
-    true,
+    data, filters, filter_mask, element_size, chunk_shape, datatype, values, fill,
+    custom_filters, true,
   )
 }
 
@@ -6856,6 +6978,7 @@ fn encode_source_chunk_entry(
       filters,
       filter_mask,
       encoded.element_size,
+      chunk_dimensions,
       writer_values_datatype(dataset.values),
       dataset.values,
       fill,
@@ -7115,6 +7238,7 @@ fn encode_dataset_chunks(
         filters,
         initial_mask,
         encoded.element_size,
+        chunk_dimensions,
         writer_values_datatype(dataset.values),
         dataset.values,
         fill,
@@ -10269,6 +10393,7 @@ fn Hdf5Writer::shared_filter_candidates(
           pipeline,
           encoded.element_size,
           writer_chunk_element_count(chunk_dimensions),
+          chunk_dimensions,
           dataset.values,
           fill,
           self.custom_filters,
@@ -11380,6 +11505,7 @@ fn Hdf5Writer::object_payload(
                     filters,
                     encoded.element_size,
                     writer_chunk_element_count(chunk_dimensions),
+                    chunk_dimensions,
                     dataset.values,
                     filter_fill,
                     self.custom_filters,
@@ -11415,6 +11541,7 @@ fn Hdf5Writer::object_payload(
                     filters,
                     encoded.element_size,
                     writer_chunk_element_count(chunk_dimensions),
+                    chunk_dimensions,
                     dataset.values,
                     filter_fill,
                     self.custom_filters,
@@ -12453,6 +12580,7 @@ fn assign_writable_addresses(
         pipeline,
         encoded.element_size,
         writer_chunk_element_count(chunk_dimensions),
+        chunk_dimensions,
         dataset.values,
         fill,
         writer.custom_filters,

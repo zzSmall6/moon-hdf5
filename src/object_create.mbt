@@ -990,6 +990,7 @@ pub fn Hdf5File::add_chunked_dataset(
         filters,
         encoded.element_size,
         writer_chunk_element_count(chunk_dimensions),
+        chunk_dimensions,
         values,
         fill_payload,
         registered_filters,

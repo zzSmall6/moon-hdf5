@@ -991,6 +991,7 @@ fn decode_filters(
         }
         strip_fletcher32(output)
       }
+      4 => decode_szip_chunk(output, filter.parameters, expected_size)
       5 => decode_nbit(output, filter.parameters, expected_size)
       6 => decode_scaleoffset(output, filter, element_size, expected_size)
       _ =>

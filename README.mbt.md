@@ -37,7 +37,7 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
 - **Write:** groups, datasets and attributes with scalar/simple/null
   dataspaces, hard/soft/external links and alias-prefix object creation;
   resizable chunked storage,
-  built-in/custom filters, fills, packed or explicitly laid-out compound
+  built-in/custom filters (including SZIP), fills, packed or explicitly laid-out compound
   records with zero-filled padding, IEEE binary128 values, alias-resolved
   references and dense/shared metadata.
 - **Convert:** `*_as`, `convert_to` and `*_typed` APIs use strict conversion by
@@ -100,11 +100,13 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-614 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+619 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 
 ## License
 
 Apache-2.0. Zlib decompression uses
-[MoonZip](https://github.com/moonbitstack/moonzip), also Apache-2.0.
+[MoonZip](https://github.com/moonbitstack/moonzip), also Apache-2.0. The SZIP
+codec follows [libaec](https://github.com/MathisRosenhauer/libaec) algorithms;
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

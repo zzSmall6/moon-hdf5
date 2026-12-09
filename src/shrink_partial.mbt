@@ -164,6 +164,7 @@ fn Hdf5File::sanitize_partial_shrink(
         filters,
         record.mask,
         metadata.datatype.size,
+        metadata.layout.chunk_dimensions,
         metadata.datatype,
         partial_shrink_filter_values(metadata.datatype),
         fill,

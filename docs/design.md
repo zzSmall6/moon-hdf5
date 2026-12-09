@@ -35,8 +35,13 @@ indexes, validating headers, signatures, counts, coordinates, addresses and
 checksums. Missing or undefined chunks use the effective fill value, including
 undefined and `FILL_TIME_NEVER` policies.
 
-Filters use one pipeline model: shuffle, deflate, Fletcher32, N-bit, integer
-scale-offset and f32/f64 decimal scale-offset. Full-width automatic
+Filters use one pipeline model: shuffle, deflate, Fletcher32, SZIP, N-bit,
+integer scale-offset and f32/f64 decimal scale-offset. SZIP implements the HDF5
+4-byte decoded-size header, AEC split/uncompressed/zero-block codes,
+nearest-neighbor preprocessing, scanline padding, 32/64-bit byte interleaving
+and the filter's endian flag. Writer parameters are derived from the numeric
+datatype and chunk's fastest dimension, so shared filter messages distinguish
+datasets with different SZIP geometry. Full-width automatic
 scale-offset headers are decoded as native-order raw payloads and converted to
 dataset byte order. On write, the same case leaves values raw and sets the
 chunk's filter-mask bit, avoiding the header form that HDF5 1.14.6 emits but
@@ -202,8 +207,10 @@ have deterministic zero bytes and cannot be controlled independently by the
 caller. The same layout validation runs when a manually constructed compound
 datatype is written.
 
-Built-in filters cover shuffle, deflate, Fletcher32, N-bit and scale-offset,
-including automatic full-precision fallback through per-chunk skip masks.
+Built-in filters cover shuffle, deflate, Fletcher32, SZIP, N-bit and
+scale-offset, including automatic full-precision fallback through per-chunk
+skip masks. SZIP output is lossless and uses the same encoder for patches and
+partial shrinking.
 Dataset patches and partial shrinking reuse the same encoding decision, so an
 edit may set or clear the scale-offset bit while retaining other skipped masks.
 Caller filters are registered before use, receive the chunk parameters and

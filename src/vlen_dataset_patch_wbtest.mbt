@@ -320,6 +320,8 @@ test "shuffle filter parameters may be omitted as HDF5 writes them" {
   let filters = patch_write_filters(
     [{ id: 2, parameters: [], decoder: None, }],
     datatype,
+    1,
+    [],
     b"\x00\x00\x00\x00",
     [],
   )

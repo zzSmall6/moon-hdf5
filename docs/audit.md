@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 614 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 619 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -385,8 +385,30 @@ a contiguous dataset, a shuffle/deflate chunked dataset and an attribute.
 metadata, values, filters and every padding byte through HDF5 1.14.6. Its
 continued-write checks now run on a temporary copy, so repeated verification
 does not mutate the supplied file. Two regressions extend the suite from 612 to
-614 tests per target. The registry remains at 0.4.4; no publication accompanies
+619 tests per target. The registry remains at 0.4.4; no publication accompanies
 this work.
+
+## Post-release SZIP chunks
+
+The built-in SZIP filter (HDF5 filter ID 4) now decodes and encodes standard
+chunks in both NEAREST_NEIGHBOR and ENTROPY_CODING modes. Supported sample
+widths are 8, 16, 32 and 64 bits in either byte order, including the HDF5
+four-byte decoded-size header, scanline padding, zero blocks and second-extension
+codes. The writer derives pixels per scanline from the fastest chunk dimension,
+serializes the standard four SZIP parameters, and supports the documented
+`Shuffle -> SZIP -> Fletcher32` pipeline. SZIP is reserved as a built-in ID and
+cannot be replaced by a custom decoder; incompatible ordering and unsupported
+parameter combinations are rejected before output.
+
+`szip_filters.h5` covers every supported width, both coding modes and byte
+orders, edge/partial/missing chunks, nonzero scanline padding, and shuffle or
+Fletcher32 combinations. Five regressions exercise fixture decoding, encoder
+round trips, malformed parameters, writer output and filtered patch/shrink
+re-encoding, raising the suite from 614 to 619 tests per target. The
+`szip_demo` and `szip_patch_demo` outputs are independently read and rewritten
+with h5py 3.13.0/HDF5 1.14.6. This compatibility is limited to HDF5's standard
+SZIP codec and documented numeric chunk geometry; arbitrary vendor extensions
+and unsupported parameter combinations remain outside the subset.
 
 ## Migration and retained boundaries
 
@@ -396,9 +418,9 @@ nested variable-length and documented reference shrinking is supported with
 recursive heap cloning. New writer files keep subsequent HDF5 messages
 local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve`, `set_file_space_page_size`,
-`Hdf5Writer::add_null_dataset`, `Hdf5Writer::add_null_attribute` and
+`Hdf5Writer::add_null_dataset`, `Hdf5Writer::add_null_attribute`,
 `Hdf5File::add_null_dataset`/`add_null_attribute` plus
-`Hdf5Writer::add_hard_link` are additive APIs.
+`Hdf5Writer::add_hard_link`, `Hdf5SzipMode` and `Szip` are additive APIs.
 
 SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
 allocator, whole-file compaction and general heap/index garbage collection

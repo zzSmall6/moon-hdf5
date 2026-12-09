@@ -1189,6 +1189,8 @@ fn file_offset_to_stored_address(
 fn patch_write_filters(
   filters : Array[Filter],
   datatype : Datatype,
+  chunk_elements : Int32,
+  chunk_shape : Array[UInt32],
   fill : Bytes,
   custom_filters : Array[&Hdf5CustomFilter],
 ) -> Array[Hdf5WriteFilter] raise Hdf5Error {
@@ -1216,6 +1218,31 @@ fn patch_write_filters(
           raise InvalidField("invalid Fletcher32 filter parameters")
         }
         result.push(Fletcher32)
+      }
+      4 => {
+        let parsed = parse_szip_parameters(filter.parameters)
+        let mode = if szip_uses_preprocessing(parsed) {
+          NearestNeighbor
+        } else {
+          EntropyCoding
+        }
+        let expected = szip_write_parameters(
+          mode,
+          parsed.pixels_per_block,
+          datatype,
+          datatype.size,
+          chunk_elements,
+          chunk_shape,
+        )
+        guard (filter.parameters[0] & 60U) == (expected[0] & 60U) &&
+          filter.parameters[1] == expected[1] &&
+          filter.parameters[2] == expected[2] &&
+          filter.parameters[3] == expected[3] else {
+          raise UnsupportedFeature(
+            "SZIP patching requires parameters matching the writer datatype and chunk shape",
+          )
+        }
+        result.push(Szip(mode, parsed.pixels_per_block))
       }
       5 => {
         let parameters = filter.parameters
@@ -1294,6 +1321,18 @@ fn patch_write_filters(
 }
 
 ///|
+fn patch_chunk_shape(widths : Array[Int64]) -> Array[UInt32] raise Hdf5Error {
+  let result : Array[UInt32] = []
+  for width in widths {
+    guard width > 0L && width.reinterpret_as_uint64() <= 0xFFFFFFFFUL else {
+      raise InvalidField("chunk dimension does not fit in an HDF5 uint32")
+    }
+    result.push(width.reinterpret_as_uint64().to_uint())
+  }
+  result
+}
+
+///|
 fn patch_scaleoffset_parameters_match_fill(
   parameters : Array[UInt32],
   datatype : Datatype,
@@ -1350,18 +1389,26 @@ fn encode_patch_chunk_filters(
   filters : Array[Filter],
   filter_mask : UInt32,
   element_size : Int32,
+  chunk_shape : Array[UInt32],
   datatype : Datatype,
   values : Hdf5WriteValues,
   fill : Bytes,
   custom_filters : Array[&Hdf5CustomFilter],
 ) -> (Bytes, UInt32) raise Hdf5Error {
   let scaleoffset_index = patch_scaleoffset_index(filters, filter_mask)
+  guard element_size > 0 && data.length() % element_size == 0 else {
+    raise InvalidField("patched chunk is not aligned to the datatype")
+  }
+  let chunk_elements = data.length() / element_size
   if scaleoffset_index < 0 {
     return encode_writer_chunk_filters(
       data,
-      patch_write_filters(filters, datatype, fill, custom_filters),
+      patch_write_filters(
+        filters, datatype, chunk_elements, chunk_shape, fill, custom_filters,
+      ),
       filter_mask,
       element_size,
+      chunk_shape,
       datatype,
       values,
       fill,
@@ -1398,9 +1445,12 @@ fn encode_patch_chunk_filters(
     active_mask = active_mask | bit
     return encode_writer_chunk_filters(
       data,
-      patch_write_filters(filters, datatype, fill, custom_filters),
+      patch_write_filters(
+        filters, datatype, chunk_elements, chunk_shape, fill, custom_filters,
+      ),
       active_mask,
       element_size,
+      chunk_shape,
       datatype,
       values,
       fill,
@@ -1409,9 +1459,12 @@ fn encode_patch_chunk_filters(
   }
   encode_writer_chunk_filters(
     filter_data,
-    patch_write_filters(filters, datatype, fill, custom_filters),
+    patch_write_filters(
+      filters, datatype, chunk_elements, chunk_shape, fill, custom_filters,
+    ),
     active_mask,
     element_size,
+    chunk_shape,
     datatype,
     values,
     filter_fill,
@@ -1768,6 +1821,7 @@ fn encode_missing_chunk_from_payload(
     filters,
     0U,
     element_size,
+    patch_chunk_shape(chunk_widths),
     datatype,
     values,
     fill,
@@ -2966,6 +3020,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
                 filters,
                 0U,
                 metadata.datatype.size,
+                metadata.layout.chunk_dimensions,
                 metadata.datatype,
                 values,
                 fill,
@@ -3118,6 +3173,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
               filters,
               record.mask,
               metadata.datatype.size,
+              metadata.layout.chunk_dimensions,
               metadata.datatype,
               values,
               fill,
