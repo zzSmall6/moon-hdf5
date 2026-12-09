@@ -495,6 +495,51 @@ pub fn Datatype::write_enum(
 }
 
 ///|
+fn validate_writer_compound_layout(
+  members : Array[CompoundMember],
+  size : Int32,
+) -> Unit raise Hdf5Error {
+  guard size > 0 && members.length() > 0 && members.length() <= 65535 else {
+    raise InvalidArgument("writer compound datatype requires members")
+  }
+  for index in 0..<members.length() {
+    let field = members[index]
+    guard field.datatype.size > 0 else {
+      raise InvalidArgument("compound member datatype size is invalid")
+    }
+    let field_end = field.offset.to_int64() + field.datatype.size.to_int64()
+    guard field.offset >= 0 && field_end <= size.to_int64() else {
+      raise InvalidArgument("compound member extends beyond datatype size")
+    }
+    for previous in 0..<index {
+      guard members[previous].name != field.name else {
+        raise InvalidArgument("duplicate compound member name")
+      }
+      let earlier = members[previous]
+      let earlier_end = earlier.offset.to_int64() +
+        earlier.datatype.size.to_int64()
+      guard field_end <= earlier.offset.to_int64() ||
+        earlier_end <= field.offset.to_int64() else {
+        raise InvalidArgument("compound writer members overlap")
+      }
+    }
+  }
+}
+
+///|
+/// Creates a compound datatype with explicit member offsets and total storage
+/// size. Gaps between members and trailing padding are encoded as zero bytes.
+/// Members retain the supplied order, must not overlap, and must fit entirely
+/// within `size`.
+pub fn Datatype::write_compound_with_layout(
+  members : Array[CompoundMember],
+  size : Int32,
+) -> Datatype raise Hdf5Error {
+  validate_writer_compound_layout(members, size)
+  writer_datatype(6, size, compound_members=members.copy())
+}
+
+///|
 /// Creates a packed compound datatype in member order.
 pub fn Datatype::write_compound(
   members : Array[(String, Datatype)],
@@ -511,7 +556,7 @@ pub fn Datatype::write_compound(
     fields.push({ name, offset: size, datatype, })
     size = size + datatype.size
   }
-  writer_datatype(6, size, compound_members=fields)
+  Datatype::write_compound_with_layout(fields, size)
 }
 
 ///|
@@ -1484,10 +1529,7 @@ fn validate_writer_datatype(
       }
     }
     6 => {
-      guard datatype.compound_members.length() > 0 &&
-        datatype.compound_members.length() <= 65535 else {
-        raise InvalidArgument("writer compound datatype requires members")
-      }
+      validate_writer_compound_layout(datatype.compound_members, datatype.size)
       for index in 0..<datatype.compound_members.length() {
         let field = datatype.compound_members[index]
         validate_writer_datatype_name(field.name, "compound member name")
@@ -1496,20 +1538,6 @@ fn validate_writer_datatype(
           depth + 1,
           reference_address_size~,
         )
-        guard field.offset >= 0 &&
-          field.offset <= datatype.size - field.datatype.size else {
-          raise InvalidArgument("compound member extends beyond datatype size")
-        }
-        for previous in 0..<index {
-          guard datatype.compound_members[previous].name != field.name else {
-            raise InvalidArgument("duplicate compound member name")
-          }
-          let earlier = datatype.compound_members[previous]
-          guard field.offset + field.datatype.size <= earlier.offset ||
-            earlier.offset + earlier.datatype.size <= field.offset else {
-            raise InvalidArgument("compound writer members overlap")
-          }
-        }
       }
     }
     7 => {

@@ -238,6 +238,7 @@ pub fn Datatype::write_array(Self, Array[UInt64]) -> Self raise Hdf5Error
 pub fn Datatype::write_bitfield(Int32, Int32, offset? : Int32, little_endian? : Bool) -> Self raise Hdf5Error
 pub fn Datatype::write_complex(Self) -> Self raise Hdf5Error
 pub fn Datatype::write_compound(Array[(String, Self)]) -> Self raise Hdf5Error
+pub fn Datatype::write_compound_with_layout(Array[CompoundMember], Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_enum(Self, Array[EnumMember]) -> Self raise Hdf5Error
 pub fn Datatype::write_fixed_string(Int32) -> Self raise Hdf5Error
 pub fn Datatype::write_float(Int32) -> Self raise Hdf5Error

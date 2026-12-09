@@ -404,6 +404,147 @@ test "writer encodes complex values as canonical real and imaginary compounds" {
 }
 
 ///|
+test "writer supports explicit compound offsets and padding" {
+  let padded_type = Datatype::write_compound_with_layout(
+    [
+      { name: "tag", offset: 0, datatype: Datatype::write_integer(false, 1), },
+      { name: "count", offset: 4, datatype: Datatype::write_integer(true, 4), },
+      { name: "weight", offset: 8, datatype: Datatype::write_float(8), },
+      { name: "code", offset: 16, datatype: Datatype::write_integer(false, 2), },
+    ],
+    24,
+  )
+  let first = Compound([
+    { name: "tag", value: UnsignedInteger(7UL), },
+    { name: "count", value: SignedInteger(-5L), },
+    { name: "weight", value: FloatingPoint(1.5), },
+    { name: "code", value: UnsignedInteger(0x1234UL), },
+  ])
+  let second = Compound([
+    { name: "tag", value: UnsignedInteger(255UL), },
+    { name: "count", value: SignedInteger(42L), },
+    { name: "weight", value: FloatingPoint(-2.25), },
+    { name: "code", value: UnsignedInteger(65535UL), },
+  ])
+  let writer = Hdf5Writer::new()
+  writer.add_dataset(
+    "/padded",
+    [2UL],
+    StructuredValues(padded_type, [first, second]),
+    fill_value=StructuredValues(padded_type, [first]),
+  )
+  writer.add_attribute(
+    "/padded",
+    "prototype",
+    [],
+    StructuredValues(padded_type, [second]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let dataset = file.read_dataset("/padded")
+  assert_eq(dataset.datatype.size, 24)
+  assert_eq(dataset.datatype.compound_members.map(field => field.name), [
+    "tag", "count", "weight", "code",
+  ])
+  assert_eq(dataset.datatype.compound_members.map(field => field.offset), [
+    0, 4, 8, 16,
+  ])
+  match dataset.values {
+    Structured(values) => assert_eq(values, [first, second])
+    _ => fail("expected explicit-layout compound dataset values")
+  }
+  let metadata = file.read_dataset_metadata("/padded")
+  let address = metadata.layout.data_address.to_int()
+  for record in 0..<2 {
+    let base = address + record * 24
+    for offset in [1, 2, 3, 18, 19, 20, 21, 22, 23] {
+      assert_eq(file.bytes.unsafe_get(base + offset), b'\x00')
+    }
+  }
+  match file.read_attribute("/padded", "prototype").values.unwrap() {
+    Structured(values) => assert_eq(values, [second])
+    _ => fail("expected explicit-layout compound attribute value")
+  }
+
+  let source_type = Datatype::write_compound([
+    ("tag", Datatype::write_integer(false, 1)),
+    ("count", Datatype::write_integer(true, 4)),
+    ("weight", Datatype::write_float(8)),
+    ("code", Datatype::write_integer(false, 2)),
+  ])
+  assert_true(source_type.can_convert_to(padded_type))
+  assert_eq(source_type.convert_value(first, padded_type), first)
+
+  let replacement = [second, first]
+  let patched = file.patch_dataset_values(
+    "/padded",
+    StructuredValues(padded_type, replacement),
+  )
+  let patched_file = Hdf5File::parse(patched)
+  match patched_file.read_dataset("/padded").values {
+    Structured(values) => assert_eq(values, replacement)
+    _ => fail("expected patched explicit-layout compound values")
+  }
+  let patched_attribute = patched_file.patch_attribute_values(
+    "/padded",
+    "prototype",
+    StructuredValues(padded_type, [first]),
+  )
+  match
+    Hdf5File::parse(patched_attribute).read_attribute("/padded", "prototype").values.unwrap() {
+    Structured(values) => assert_eq(values, [first])
+    _ => fail("expected patched explicit-layout compound attribute")
+  }
+}
+
+///|
+test "compound layout rejects overlap truncation and duplicate names" {
+  let byte_type = Datatype::write_integer(false, 1)
+  let word_type = Datatype::write_integer(false, 4)
+  let overlap = try {
+    Datatype::write_compound_with_layout(
+      [
+        { name: "a", offset: 0, datatype: word_type, },
+        { name: "b", offset: 2, datatype: word_type, },
+      ],
+      8,
+    )
+    |> ignore
+    None
+  } catch {
+    error => Some(error)
+  }
+  assert_eq(overlap, Some(InvalidArgument("compound writer members overlap")))
+  let truncated = try {
+    Datatype::write_compound_with_layout(
+      [{ name: "a", offset: 6, datatype: word_type, }],
+      8,
+    )
+    |> ignore
+    None
+  } catch {
+    error => Some(error)
+  }
+  assert_eq(
+    truncated,
+    Some(InvalidArgument("compound member extends beyond datatype size")),
+  )
+  let duplicate = try {
+    Datatype::write_compound_with_layout(
+      [
+        { name: "a", offset: 0, datatype: byte_type, },
+        { name: "a", offset: 2, datatype: byte_type, },
+      ],
+      4,
+    )
+    |> ignore
+    None
+  } catch {
+    error => Some(error)
+  }
+  assert_eq(duplicate, Some(InvalidArgument("duplicate compound member name")))
+}
+
+///|
 test "writer uses dense links and attributes above the compact threshold" {
   let writer = Hdf5Writer::new()
   writer.add_group("/dense")

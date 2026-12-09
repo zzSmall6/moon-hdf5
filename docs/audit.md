@@ -45,7 +45,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 612 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 614 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -365,6 +365,27 @@ distinct. Two tests extend the suite from 610 to 612 tests per target.
 writer output through HDF5 1.14.6. The writer value model remains limited to
 `Double`; binary128 is a storage/output widening, not a new higher-precision
 arithmetic type. The registry remains at 0.4.4; no publication accompanies
+this work.
+
+## Post-release explicit compound layouts
+
+`Datatype::write_compound_with_layout` now accepts caller-supplied member
+offsets and total datatype size in addition to the existing packed
+`write_compound` convenience API. The writer preserves member order, zero-fills
+inter-member gaps and trailing padding, and rejects negative or out-of-range
+offsets, duplicate names, overlapping members and member sizes that exceed the
+declared storage. The same validator runs for directly constructed compound
+datatypes, so malformed layouts cannot bypass `write_compound_with_layout`.
+Dataset, fill-value, attribute, conversion and patch paths all encode records
+through their explicit offsets.
+
+The demo writes a 24-byte record with offsets 0/4/8/16 as a committed datatype,
+a contiguous dataset, a shuffle/deflate chunked dataset and an attribute.
+`verify_writer_output.py` checks names, offsets, total size, committed type
+metadata, values, filters and every padding byte through HDF5 1.14.6. Its
+continued-write checks now run on a temporary copy, so repeated verification
+does not mutate the supplied file. Two regressions extend the suite from 612 to
+614 tests per target. The registry remains at 0.4.4; no publication accompanies
 this work.
 
 ## Migration and retained boundaries

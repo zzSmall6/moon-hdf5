@@ -192,6 +192,16 @@ Typed creation and editing methods convert memory values before the normal
 writer validation and encoding, so contiguous, compact, chunked, external and
 virtual layouts share the same conversion rules.
 
+`Datatype::write_compound` remains a packed convenience API over
+`Datatype::write_compound_with_layout`. The latter accepts explicit member
+offsets and a total datatype size, preserves the supplied member order, and
+rejects negative offsets, duplicate names, overlapping members and storage
+that extends beyond the declared size. Values are encoded member by member
+into a zero-filled record buffer, so inter-member gaps and trailing padding
+have deterministic zero bytes and cannot be controlled independently by the
+caller. The same layout validation runs when a manually constructed compound
+datatype is written.
+
 Built-in filters cover shuffle, deflate, Fletcher32, N-bit and scale-offset,
 including automatic full-precision fallback through per-chunk skip masks.
 Dataset patches and partial shrinking reuse the same encoding decision, so an

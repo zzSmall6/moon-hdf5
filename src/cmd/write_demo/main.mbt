@@ -531,6 +531,64 @@ fn run(args : Array[String]) -> Int32 {
       [],
       StructuredValues(committed_sensor_type, [sensor_prototype]),
     )
+    let padded_record_type = @lib.Datatype::write_compound_with_layout(
+      [
+        {
+          name: "tag",
+          offset: 0,
+          datatype: @lib.Datatype::write_integer(false, 1),
+        },
+        {
+          name: "count",
+          offset: 4,
+          datatype: @lib.Datatype::write_integer(true, 4),
+        },
+        { name: "weight", offset: 8, datatype: @lib.Datatype::write_float(8), },
+        {
+          name: "code",
+          offset: 16,
+          datatype: @lib.Datatype::write_integer(false, 2),
+        },
+      ],
+      24,
+    )
+    let padded_first = @lib.Compound([
+      { name: "tag", value: @lib.UnsignedInteger(7UL), },
+      { name: "count", value: @lib.SignedInteger(-5L), },
+      { name: "weight", value: @lib.FloatingPoint(1.5), },
+      { name: "code", value: @lib.UnsignedInteger(0x1234UL), },
+    ])
+    let padded_second = @lib.Compound([
+      { name: "tag", value: @lib.UnsignedInteger(255UL), },
+      { name: "count", value: @lib.SignedInteger(42L), },
+      { name: "weight", value: @lib.FloatingPoint(-2.25), },
+      { name: "code", value: @lib.UnsignedInteger(65535UL), },
+    ])
+    writer.add_committed_datatype(
+      "/types/padded_record_type", padded_record_type,
+    )
+    writer.add_dataset(
+      "/types/padded_records",
+      [2UL],
+      StructuredValues(padded_record_type, [padded_first, padded_second]),
+      fill_value=StructuredValues(padded_record_type, [padded_first]),
+    )
+    writer.add_attribute(
+      "/types/padded_records",
+      "prototype",
+      [],
+      StructuredValues(padded_record_type, [padded_second]),
+    )
+    writer.add_chunked_dataset(
+      "/types/padded_records_chunked",
+      [3UL],
+      [2U],
+      StructuredValues(padded_record_type, [
+        padded_first, padded_second, padded_first,
+      ]),
+      fill_value=StructuredValues(padded_record_type, [padded_second]),
+      filters=[Shuffle, Deflate(3)],
+    )
     writer.add_committed_datatype(
       "/types/count_type",
       @lib.Datatype::write_integer(false, 2),

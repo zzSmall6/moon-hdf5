@@ -1,5 +1,7 @@
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import h5py
@@ -358,6 +360,72 @@ def verify_file(path: Path) -> None:
             ).addr,
             "sensors": h5py.h5o.get_info(handle["types/sensors"].id).addr,
         }
+        padded_records = handle["types/padded_records"]
+        assert padded_records.dtype.itemsize == 24
+        assert padded_records.dtype.names == ("tag", "count", "weight", "code")
+        assert padded_records.dtype.fields["tag"][1] == 0
+        assert padded_records.dtype.fields["count"][1] == 4
+        assert padded_records.dtype.fields["weight"][1] == 8
+        assert padded_records.dtype.fields["code"][1] == 16
+        padded_committed = h5py.h5t.open(
+            handle.id, b"/types/padded_record_type"
+        )
+        try:
+            assert padded_committed.get_size() == 24
+            assert padded_committed.get_nmembers() == 4
+            assert padded_committed.get_member_offset(1) == 4
+            assert padded_committed.get_member_offset(2) == 8
+            assert padded_committed.get_member_offset(3) == 16
+        finally:
+            padded_committed.close()
+        np.testing.assert_array_equal(
+            padded_records[:],
+            np.array(
+                [
+                    (7, -5, 1.5, 0x1234),
+                    (255, 42, -2.25, 65535),
+                ],
+                dtype=padded_records.dtype,
+            ),
+        )
+        raw_padded = np.zeros(
+            (padded_records.shape[0], padded_records.dtype.itemsize),
+            dtype=np.uint8,
+        )
+        padded_records.id.read(
+            h5py.h5s.ALL,
+            h5py.h5s.ALL,
+            raw_padded,
+            mtype=padded_records.id.get_type(),
+        )
+        for record in raw_padded:
+            for padding_offset in (1, 2, 3, 18, 19, 20, 21, 22, 23):
+                assert record[padding_offset] == 0
+        padded_prototype = padded_records.attrs["prototype"]
+        assert padded_prototype["tag"] == 255
+        assert padded_prototype["count"] == 42
+        assert padded_prototype["weight"] == -2.25
+        assert padded_prototype["code"] == 65535
+        padded_chunked = handle["types/padded_records_chunked"]
+        assert padded_chunked.dtype.itemsize == 24
+        assert padded_chunked.dtype.fields["count"][1] == 4
+        assert padded_chunked.dtype.fields["weight"][1] == 8
+        assert padded_chunked.dtype.fields["code"][1] == 16
+        assert padded_chunked.chunks == (2,)
+        assert padded_chunked.shuffle
+        assert padded_chunked.compression == "gzip"
+        assert padded_chunked.compression_opts == 3
+        np.testing.assert_array_equal(
+            padded_chunked[:],
+            np.array(
+                [
+                    (7, -5, 1.5, 0x1234),
+                    (255, 42, -2.25, 65535),
+                    (7, -5, 1.5, 0x1234),
+                ],
+                dtype=padded_chunked.dtype,
+            ),
+        )
         series = handle["experiment/series"]
         np.testing.assert_array_equal(
             series[:], [[10, 11], [20, 21], [30, 31], [-1, -1]]
@@ -1016,15 +1084,18 @@ def verify_file(path: Path) -> None:
             7,
         ]
         np.testing.assert_array_equal(paged_series[:], expected_paged)
-    with h5py.File(path, "r+") as handle:
-        series = handle["experiment/series"]
-        series.resize((5, 2))
-        series[4] = [40, 41]
-        np.testing.assert_array_equal(series[4], [40, 41])
-        events = handle["experiment/events"]
-        events.resize((4,))
-        events[3] = "continued"
-        assert events.asstr()[3] == "continued"
+    with tempfile.TemporaryDirectory() as directory:
+        edited = Path(directory) / "continued-write.h5"
+        shutil.copyfile(path, edited)
+        with h5py.File(edited, "r+") as handle:
+            series = handle["experiment/series"]
+            series.resize((5, 2))
+            series[4] = [40, 41]
+            np.testing.assert_array_equal(series[4], [40, 41])
+            events = handle["experiment/events"]
+            events.resize((4,))
+            events[3] = "continued"
+            assert events.asstr()[3] == "continued"
     fill_ids = {}
     for name, address in shared_fill_addresses.items():
         fill_messages = [
