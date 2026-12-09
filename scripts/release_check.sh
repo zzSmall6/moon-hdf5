@@ -54,7 +54,9 @@ scaleoffset_v1=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1.XXXXXX")
 scaleoffset_v1_narrow=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-scaleoffset-v1-narrow.XXXXXX")
 szip_output=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-szip.XXXXXX")
 szip_patched=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-szip-patched.XXXXXX")
-trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion" "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" "$scaleoffset_v1_narrow" "$szip_output" "$szip_patched"; rm -rf "$external_references"' EXIT HUP INT TERM
+compaction_fragmented=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-compaction-fragmented.XXXXXX")
+compaction_compacted=$(mktemp "${TMPDIR:-/tmp}/moon-hdf5-compaction-compacted.XXXXXX")
+trap 'rm -f "$output" "$user_block_new" "$user_block_edited" "$user_block_existing" "$dense_links" "$dense_links_edited" "$symbol_compact" "$symbol_dense" "$filtered_links" "$extended_floats" "$virtual_new" "$virtual_edited" "$created" "$created8" "$created.external.bin" "$created8.external.bin" "$created.external-refs.bin" "$created8.external-refs.bin" "$deleted" "$resize_append" "$conversion" "$scaleoffset_full" "$scaleoffset_narrow" "$scaleoffset_v1" "$scaleoffset_v1_narrow" "$szip_output" "$szip_patched" "$compaction_fragmented" "$compaction_compacted"; rm -rf "$external_references"' EXIT HUP INT TERM
 moon run src/cmd/write_demo --target native -- "$output"
 
 python=${H5PY_PYTHON:-}
@@ -93,6 +95,16 @@ if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> SZIP patch verification skipped (SKIP_H5PY=1)"
 else
   "$python" scripts/verify_szip_patch_output.py "$szip_patched"
+fi
+
+echo "==> File compaction"
+moon run src/cmd/compaction_demo --target native -- \
+  "$compaction_fragmented" "$compaction_compacted"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Compaction verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_compaction_output.py \
+    "$compaction_fragmented" "$compaction_compacted"
 fi
 
 echo "==> Null dataspace output"

@@ -1513,8 +1513,10 @@ fn validate_writer_datatype(
     }
     3 => {
       guard datatype.size <= 65535 &&
-        datatype.string_padding == 1 &&
-        datatype.string_charset == 1 else {
+        datatype.string_padding >= 0 &&
+        datatype.string_padding <= 2 &&
+        datatype.string_charset >= 0 &&
+        datatype.string_charset <= 1 else {
         raise InvalidArgument("writer string datatype is unsupported")
       }
     }
@@ -1854,7 +1856,7 @@ fn validate_structured_value(
       }
     }
     7 =>
-      if datatype.reference_kind == 0 || datatype.reference_kind == 2 {
+      if datatype.version >= 4 && datatype.reference_kind == 2 {
         match value {
           ObjectReference(path) =>
             match path {
@@ -1862,14 +1864,43 @@ fn validate_structured_value(
               None => ()
             }
           ExternalObjectReference(file_name, path) => {
-            guard datatype.version >= 4 else {
-              raise InvalidArgument(
-                "external references require a version-4 datatype",
-              )
-            }
             validate_external_reference_file_name(file_name)
             canonical_writer_path(path) |> ignore
           }
+          RegionReference(path, _) =>
+            match path {
+              Some(target) => canonical_writer_path(target) |> ignore
+              None => ()
+            }
+          ExternalRegionReference(file_name, path, _) => {
+            validate_external_reference_file_name(file_name)
+            canonical_writer_path(path) |> ignore
+          }
+          AttributeReference(path, name) =>
+            match path {
+              Some(target) => {
+                canonical_writer_path(target) |> ignore
+                validate_writer_reference_attribute_name(name)
+              }
+              None => ()
+            }
+          ExternalAttributeReference(file_name, path, name) => {
+            validate_external_reference_file_name(file_name)
+            canonical_writer_path(path) |> ignore
+            validate_writer_reference_attribute_name(name)
+          }
+          _ =>
+            raise InvalidArgument(
+              "version-4 reference value has the wrong kind",
+            )
+        }
+      } else if datatype.reference_kind == 0 {
+        match value {
+          ObjectReference(path) =>
+            match path {
+              Some(target) => canonical_writer_path(target) |> ignore
+              None => ()
+            }
           _ =>
             raise InvalidArgument("object reference value has the wrong kind")
         }
@@ -2699,6 +2730,68 @@ pub fn Hdf5Writer::add_external_dataset(
       Simple
     },
     values: copy_write_values(values),
+    chunk_source: None,
+    value_source: None,
+    block_dimensions: [],
+    storage: WritableExternal(slots.copy()),
+    fill_value: copied_fill,
+    chunk_filter_masks: [],
+  })
+}
+
+///|
+/// Adds an external-storage dataset from its on-disk datatype without
+/// materializing raw values. Compaction uses this form to preserve external
+/// slots while rebuilding object headers and metadata.
+fn Hdf5Writer::add_external_dataset_from_datatype(
+  self : Hdf5Writer,
+  path : String,
+  dimensions : Array[UInt64],
+  datatype : Datatype,
+  slots : Array[Hdf5ExternalSlot],
+  fill_value? : Hdf5WriteValues,
+) -> Unit raise Hdf5Error {
+  let normalized = self.resolve_writer_alias_path(path)
+  guard normalized != "/" else {
+    raise InvalidArgument("a dataset cannot replace the root group")
+  }
+  guard !self.has_entry(normalized) else {
+    raise InvalidArgument("writer object path already exists")
+  }
+  guard dimensions.length() <= 32 else {
+    raise InvalidArgument("writer dataspace rank exceeds 32")
+  }
+  validate_writer_datatype(datatype, 0)
+  guard !datatype_contains_vlen(datatype) else {
+    raise UnsupportedFeature(
+      "external storage cannot hold variable-length datatypes",
+    )
+  }
+  guard !datatype_contains_reference(datatype) else {
+    raise UnsupportedFeature("external storage cannot hold references")
+  }
+  let count = writer_shape_count(dimensions).to_int64()
+  guard count >= 0L &&
+    datatype.size > 0 &&
+    count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
+    raise InvalidArgument("external dataset size is too large")
+  }
+  let expected_size = (count * datatype.size.to_int64()).reinterpret_as_uint64()
+  validate_external_slots(slots, expected_size)
+  let values = StructuredValues(datatype, [])
+  let copied_fill = validated_write_fill(values, fill_value)
+  self.ensure_groups(writer_parent_path(normalized))
+  self.record_link(normalized)
+  self.datasets.push({
+    path: normalized,
+    dimensions: dimensions.copy(),
+    maximum_dimensions: dimensions.copy(),
+    dataspace_kind: if dimensions.length() == 0 {
+      Scalar
+    } else {
+      Simple
+    },
+    values,
     chunk_source: None,
     value_source: None,
     block_dimensions: [],
@@ -4638,7 +4731,12 @@ fn encode_writer_datatype(
       buffer.write_uint16_le(datatype.bit_precision.to_uint16())
       buffer.to_bytes()
     }
-    3 => encode_string_datatype(datatype.size)
+    3 =>
+      encode_string_datatype_layout(
+        datatype.size,
+        datatype.string_padding,
+        datatype.string_charset,
+      )
     4 => {
       let buffer = @buffer.Buffer::Buffer(size_hint=14)
       buffer.write_byte(b'\x14')
@@ -4983,7 +5081,16 @@ fn encode_structured_value(
       }
     7 =>
       if datatype.version >= 4 {
-        match (datatype.reference_kind, value) {
+        let reference_kind = if datatype.reference_kind == 2 {
+          match value {
+            RegionReference(_, _) | ExternalRegionReference(_, _, _) => 3
+            AttributeReference(_, _) | ExternalAttributeReference(_, _, _) => 4
+            _ => 2
+          }
+        } else {
+          datatype.reference_kind
+        }
+        match (reference_kind, value) {
           (2, ObjectReference(path)) =>
             match path {
               None => writer_write_zeros(buffer, datatype.size)
@@ -5284,9 +5391,18 @@ fn encode_structured_value(
 
 ///|
 fn encode_string_datatype(width : Int32) -> Bytes {
+  encode_string_datatype_layout(width, 1, 1)
+}
+
+///|
+fn encode_string_datatype_layout(
+  width : Int32,
+  padding : Int32,
+  charset : Int32,
+) -> Bytes {
   let buffer = @buffer.Buffer::Buffer(size_hint=8)
   buffer.write_byte(b'\x13')
-  buffer.write_byte(b'\x11')
+  buffer.write_byte(((charset << 4) | padding).to_byte())
   buffer.write_byte(b'\x00')
   buffer.write_byte(b'\x00')
   buffer.write_uint_le(width.reinterpret_as_uint())
@@ -11835,15 +11951,25 @@ fn collect_heap_regions(
           }
         _ => ()
       }
-    7 =>
-      if datatype.reference_kind == 1 || datatype.reference_kind == 3 {
+    7 => {
+      let reference_kind = if datatype.version >= 4 &&
+        datatype.reference_kind == 2 {
+        match value {
+          RegionReference(_, _) | ExternalRegionReference(_, _, _) => 3
+          AttributeReference(_, _) | ExternalAttributeReference(_, _, _) => 4
+          _ => 2
+        }
+      } else {
+        datatype.reference_kind
+      }
+      if reference_kind == 1 || reference_kind == 3 {
         match value {
           RegionReference(Some(target), selection) => {
             let payload = writer_region_reference_payload(
               objects,
               target,
               selection,
-              version4=datatype.reference_kind == 3,
+              version4=reference_kind == 3,
               reference_address_size~,
             )
             if !output.contains(payload) {
@@ -11853,7 +11979,7 @@ fn collect_heap_regions(
               output.push(payload)
             }
           }
-          ExternalRegionReference(file_name, path, selection) if datatype.reference_kind ==
+          ExternalRegionReference(file_name, path, selection) if reference_kind ==
             3 => {
             let payload = writer_external_region_reference_payload(
               external_sources, custom_filters, file_name, path, selection,
@@ -11871,7 +11997,7 @@ fn collect_heap_regions(
           }
           _ => ()
         }
-      } else if datatype.reference_kind == 4 {
+      } else if reference_kind == 4 {
         match value {
           AttributeReference(Some(target), name) => {
             let canonical = canonical_writer_path(target)
@@ -11916,7 +12042,7 @@ fn collect_heap_regions(
           }
           _ => ()
         }
-      } else if datatype.reference_kind == 2 {
+      } else if reference_kind == 2 {
         match value {
           ExternalObjectReference(file_name, path) => {
             let payload = writer_external_object_reference_payload(
@@ -11936,6 +12062,7 @@ fn collect_heap_regions(
           _ => ()
         }
       }
+    }
     9 =>
       match value {
         Sequence(items) =>

@@ -374,8 +374,8 @@ not delete objects still used by another slot or the fill message. The clone
 walk recurses through sequences, compounds, arrays, nested strings and legacy
 or version-4 region/attribute references. Version-4 same-file object references
 remain inline. Collections split at 65,535 objects and must fit the file length
-width. Old heaps remain allocated; no heap garbage collection or whole-chunk
-heap reclamation is claimed. Heap payloads are buffered per batch, and partial
+width. In-place shrinking leaves old heaps allocated; explicit compaction is
+the whole-file reclamation path. Heap payloads are buffered per batch, and partial
 sanitization supports only shuffle/deflate. Strings and compound/array boundary
 values are cloned in sanitized chunks. Sequences, including sequences of
 references or nested variable-length values, clone every allocated retained
@@ -383,6 +383,43 @@ chunk, including aligned shrink, to isolate values shared with fills, other
 slots or other datasets. This uses per-chunk/batch buffers and retains the
 original heaps. Fixed compound/array bases and numeric byte orders keep raw
 payload bits.
+
+### Explicit whole-file compaction
+
+`Hdf5File::compact()` treats reachability, not byte reuse, as the liveness
+boundary. It starts at the root group, follows every real hard link by object
+header address, and records each reachable group, dataset and committed
+datatype once. A second pass preserves all hard, soft and external links. This
+address-based walk keeps hard aliases valid and avoids copying unreachable
+trees, stale symbol-table entries, abandoned heaps or index pages, replaced
+chunks, free-space holes and trailing bytes beyond the old end of file.
+
+The operation writes a fresh `Hdf5Writer` image instead of deleting bytes in
+place. Groups, committed datatypes, datasets, attributes, fill values, filter
+pipelines and links are reconstructed in dependency order. Compact,
+contiguous, chunked and virtual layouts are retained when representable by the
+writer; compact storage falls back to contiguous when its values no longer fit
+an inline header. External raw-data datasets keep their file names, offsets and
+sizes without copying the external bytes. Values are decoded through the
+reader, references are resolved to stable paths and re-encoded, and custom
+filters registered on the input are registered on the output.
+
+Reference widths follow the writer's format: four-byte legacy object and
+region references become the standard eight- and twelve-byte forms, while
+version-4 object, region and attribute references remain version 4. Compound,
+array, vlen and nested datatypes are normalized recursively; when a member
+reference changes width, following compound offsets are repacked and padding
+is zero-filled. Fixed-string padding and charset metadata are preserved.
+
+By default a pre-existing paged page size is retained, the original user block
+is copied verbatim, and no raw reserve is added. `Hdf5CompactionOptions` can
+select a page size, request a page-aligned reserve for continued HDF5 writes,
+or drop the user block. The result is a complete new byte image; unsupported
+values, filters, references or layouts raise without returning a partial
+rewrite. The input must be bytes-backed. Compaction does not make ordinary
+in-place edits compact, and it does not claim a complete general-purpose page
+allocator: subsequent allocations still use the writer's documented raw-space
+manager and append paths.
 
 Writer-produced groups include group-info messages and store the next unused
 link creation order. Shared-message output includes checksummed SOHM lists

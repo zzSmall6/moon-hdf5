@@ -24,6 +24,8 @@ let slice = file.read_dataset_selection(
   @lib.Hyperslab([0UL, 0UL], [2UL, 2UL], [1UL, 2UL]),
 )
 let floats = file.read_dataset_as("/matrix", @lib.Datatype::write_float(8))
+let compacted = file.compact()
+@fs.write_bytes_to_file("compacted.h5", compacted)
 
 let writer = @lib.Hdf5Writer::new()
 writer.add_dataset("/ids", [3UL], @lib.Int64Values([10L, 20L, 30L]))
@@ -47,6 +49,10 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   Source callbacks must be repeatable; typed source APIs convert each block.
 - **Edit:** patch values, resize/append datasets, add/rename/delete attributes
   and links, and create/delete objects. Each edit returns a new byte image.
+  `Hdf5File::compact()` rebuilds only the reachable hierarchy, so obsolete
+  object headers, heaps, index pages, abandoned chunks and interior holes are
+  not copied. Optional page size/reserve settings keep later HDF5 writes
+  efficient, and the original user block is retained by default.
 - **Inspect/reuse space:** `file_space_info` and `free_space_managers` inspect
   persisted sections. Contiguous allocation and `relocate_dataset_storage`
   reuse persistent aggregate raw-data space; relocation supports contiguous
@@ -79,9 +85,10 @@ See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility
 ## Boundaries
 
 This is a common-file subset, not a complete libhdf5 replacement. SWMR,
-parallel HDF5, non-seekable output and general storage reclamation are outside
-the current implementation. Space reuse does not reclaim old heaps or shrink
-files. Other editing paths append storage.
+parallel HDF5 and non-seekable output are outside the current implementation.
+In-place edits reuse or append storage but do not shrink files or collect
+abandoned metadata; call `compact()` when a fresh image is required. Compaction
+requires a bytes-backed file and the supported value/filter/reference subset.
 
 Single dataset/selection results and ordinary writer inputs remain resident;
 iterators and source callbacks bound value buffers. Variable-length streaming
@@ -100,7 +107,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-619 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+627 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

@@ -292,6 +292,17 @@ pub fn Hdf5AttributeReferenceTarget::not_equal(Self, Self) -> Bool
 pub fn Hdf5AttributeReferenceTarget::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Hdf5CompactionOptions {
+  page_size : Int32
+  reserve_bytes : Int32
+  keep_user_block : Bool
+}
+pub fn Hdf5CompactionOptions::equal(Self, Self) -> Bool
+pub fn Hdf5CompactionOptions::new() -> Self
+pub fn Hdf5CompactionOptions::not_equal(Self, Self) -> Bool
+pub fn Hdf5CompactionOptions::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Hdf5ConversionMode {
   Strict
   Lossy
@@ -347,6 +358,7 @@ pub fn Hdf5File::append_dataset_typed(Self, String, Array[UInt64], Hdf5WriteValu
 pub fn Hdf5File::attributes(Self, String) -> Array[Attribute] raise Hdf5Error
 pub fn Hdf5File::chunk_iterator(Self, String, Array[UInt64]) -> DatasetChunkIterator raise Hdf5Error
 pub fn Hdf5File::chunk_iterator_as(Self, String, Array[UInt64], Datatype, options? : Hdf5ConversionOptions) -> DatasetChunkConversionIterator raise Hdf5Error
+pub fn Hdf5File::compact(Self, options? : Hdf5CompactionOptions) -> Bytes raise Hdf5Error
 pub fn Hdf5File::copy_to(Self, &Hdf5Sink) -> Unit raise Hdf5Error
 pub fn Hdf5File::delete_attribute(Self, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::delete_link(Self, String, String) -> Bytes raise Hdf5Error

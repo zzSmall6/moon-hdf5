@@ -15,7 +15,8 @@ continued writes.
 - Chunk patches allocate before releasing replaced payloads and compressed
   tails. Dataset deletion removes hard aliases before committing conservative
   fixed-width payload reclamation. Reachable references, vlen data and uncertain
-  traversal disable reclamation; metadata and old heaps remain allocated.
+  traversal disable reclamation; in-place edits leave metadata and old heaps
+  allocated. Explicit whole-file compaction rebuilds only reachable objects.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
@@ -45,7 +46,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 619 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 627 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -410,6 +411,39 @@ with h5py 3.13.0/HDF5 1.14.6. This compatibility is limited to HDF5's standard
 SZIP codec and documented numeric chunk geometry; arbitrary vendor extensions
 and unsupported parameter combinations remain outside the subset.
 
+## Post-release whole-file compaction
+
+`Hdf5File::compact()` now rebuilds a fresh image from the root group by
+following real hard-link addresses and recording every reachable hard alias.
+The writer reconstructs groups, datasets, attributes, committed datatypes,
+compact/contiguous/chunked/virtual layouts, filters, fill values and
+hard/soft/external links in dependency order. Unreachable object headers,
+abandoned heaps and index pages, replaced chunks, interior holes and trailing
+bytes are not copied. This provides explicit whole-file metadata and storage
+reclamation without changing the semantics of ordinary in-place edits.
+
+Legacy four-byte object and region references are normalized to the writer's
+eight- and twelve-byte forms, while version-4 object, region and attribute
+references remain version 4. Nested compound, array and vlen datatypes are
+normalized recursively; compound member offsets are repacked when a reference
+width changes. Fixed-string padding and charset metadata are retained.
+External raw-data slots are rewritten as metadata without copying their
+external bytes. A compact layout that no longer fits falls back to contiguous
+storage. The original paged page size and user block are retained by default;
+`Hdf5CompactionOptions` can choose a page size and raw reserve for continued
+HDF5 writes.
+
+Eight regressions cover deletion reclamation, hard/soft/external links,
+attributes, compact and contiguous layouts, legacy and version-4 references,
+nested references, vlen strings, SZIP, custom filters, external raw storage,
+user blocks and paged reserve space, raising the suite from 619 to 627 tests per
+target. The compaction demo deletes roughly 1 MB of unreachable data and the
+independent h5py 3.13.0/HDF5 1.14.6 check verifies the surviving values,
+layouts, attributes, links, references, SZIP chunks, exact user-block prefix,
+paged page size and 8192-byte reserve. It then creates a new group and dataset
+with HDF5, reopens the file and checks both the new and retained data. In the
+release fixture the image shrinks from 1,054,991 to 17,168 bytes.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
@@ -420,11 +454,13 @@ local even when initial output uses sharing. Existing API signatures are
 preserved; `set_file_space_reserve`, `set_file_space_page_size`,
 `Hdf5Writer::add_null_dataset`, `Hdf5Writer::add_null_attribute`,
 `Hdf5File::add_null_dataset`/`add_null_attribute` plus
-`Hdf5Writer::add_hard_link`, `Hdf5SzipMode` and `Szip` are additive APIs.
+`Hdf5Writer::add_hard_link`, `Hdf5SzipMode`, `Szip`,
+`Hdf5CompactionOptions` and `Hdf5File::compact` are additive APIs.
 
-SWMR, MPI/parallel output, non-seekable sinks, a complete page-strategy
-allocator, whole-file compaction and general heap/index garbage collection
-remain outside this subset. Malformed-input detection is not exhaustive, and
-recorded free sections are not a liveness proof for arbitrary corrupt files.
-Memory, datatype and mapping limits are stated in the compatibility matrix and
-design document.
+SWMR, MPI/parallel output, non-seekable sinks, automatic in-place garbage
+collection and a complete page-strategy allocator remain outside this subset.
+Reclamation is an explicit bytes-backed `compact()` rebuild over the supported
+value/filter/reference subset, not background mutation or an in-place allocator.
+Malformed-input detection is not exhaustive, and recorded free sections are not
+a liveness proof for arbitrary corrupt files. Memory, datatype and mapping
+limits are stated in the compatibility matrix and design document.
