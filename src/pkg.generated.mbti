@@ -359,6 +359,7 @@ pub fn Hdf5File::attributes(Self, String) -> Array[Attribute] raise Hdf5Error
 pub fn Hdf5File::chunk_iterator(Self, String, Array[UInt64]) -> DatasetChunkIterator raise Hdf5Error
 pub fn Hdf5File::chunk_iterator_as(Self, String, Array[UInt64], Datatype, options? : Hdf5ConversionOptions) -> DatasetChunkConversionIterator raise Hdf5Error
 pub fn Hdf5File::compact(Self, options? : Hdf5CompactionOptions) -> Bytes raise Hdf5Error
+pub fn Hdf5File::compact_to(Self, &Hdf5Sink, options? : Hdf5CompactionOptions) -> Unit raise Hdf5Error
 pub fn Hdf5File::copy_to(Self, &Hdf5Sink) -> Unit raise Hdf5Error
 pub fn Hdf5File::delete_attribute(Self, String, String) -> Bytes raise Hdf5Error
 pub fn Hdf5File::delete_link(Self, String, String) -> Bytes raise Hdf5Error

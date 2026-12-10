@@ -46,7 +46,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 627 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 632 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -413,8 +413,9 @@ and unsupported parameter combinations remain outside the subset.
 
 ## Post-release whole-file compaction
 
-`Hdf5File::compact()` now rebuilds a fresh image from the root group by
-following real hard-link addresses and recording every reachable hard alias.
+`Hdf5File::compact()` and `Hdf5File::compact_to()` now rebuild a fresh image
+from the root group by following real hard-link addresses and recording every
+reachable hard alias.
 The writer reconstructs groups, datasets, attributes, committed datatypes,
 compact/contiguous/chunked/virtual layouts, filters, fill values and
 hard/soft/external links in dependency order. Unreachable object headers,
@@ -437,12 +438,22 @@ Eight regressions cover deletion reclamation, hard/soft/external links,
 attributes, compact and contiguous layouts, legacy and version-4 references,
 nested references, vlen strings, SZIP, custom filters, external raw storage,
 user blocks and paged reserve space, raising the suite from 619 to 627 tests per
-target. The compaction demo deletes roughly 1 MB of unreachable data and the
-independent h5py 3.13.0/HDF5 1.14.6 check verifies the surviving values,
-layouts, attributes, links, references, SZIP chunks, exact user-block prefix,
-paged page size and 8192-byte reserve. It then creates a new group and dataset
-with HDF5, reopens the file and checks both the new and retained data. In the
-release fixture the image shrinks from 1,054,991 to 17,168 bytes.
+target.
+
+`compact_to` accepts bytes- or source-backed input and writes through a
+caller-provided random-access sink. Contiguous values use a value source with
+logical blocks targeting approximately 1 MiB, chunked and extensible values use
+a chunk source read one chunk at a time, and the user block is copied in bounded
+reads after writer output. Compact datasets, attribute values and layout/index
+metadata remain resident. Five further source-backed regressions exercise a
+300,000-element contiguous dataset with a 1 MiB maximum source read, references,
+vlen strings and SZIP chunks, a version-1 symbol table, variable-length fills
+and external raw storage, raising the suite from 627 to 632 tests per target.
+The compaction demo now emits both in-memory and streamed files; they are
+byte-identical in the release fixture, and both pass the independent h5py
+3.13.0/HDF5 1.14.6 value, layout, link, reference, SZIP, user-block, paged
+reserve and continued-write checks. The image shrinks from 1,054,991 to 17,168
+bytes.
 
 ## Migration and retained boundaries
 
@@ -459,8 +470,9 @@ preserved; `set_file_space_reserve`, `set_file_space_page_size`,
 
 SWMR, MPI/parallel output, non-seekable sinks, automatic in-place garbage
 collection and a complete page-strategy allocator remain outside this subset.
-Reclamation is an explicit bytes-backed `compact()` rebuild over the supported
-value/filter/reference subset, not background mutation or an in-place allocator.
+Reclamation is an explicit `compact()` or source/sink `compact_to()` rebuild
+over the supported value/filter/reference subset, not background mutation or an
+in-place allocator.
 Malformed-input detection is not exhaustive, and recorded free sections are not
 a liveness proof for arbitrary corrupt files. Memory, datatype and mapping
 limits are stated in the compatibility matrix and design document.

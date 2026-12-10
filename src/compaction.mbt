@@ -37,6 +37,28 @@ priv struct CompactLink {
 }
 
 ///|
+fn Hdf5File::compact_source(self : Hdf5File) -> &Hdf5Source {
+  match self.source {
+    Some(source) => source
+    None => self.bytes
+  }
+}
+
+///|
+fn Hdf5File::compact_read_at(
+  self : Hdf5File,
+  offset : UInt64,
+  length : Int32,
+) -> Bytes raise Hdf5Error {
+  guard offset <= 0x7FFFFFFFUL &&
+    length >= 0 &&
+    length.to_uint64() <= 0x7FFFFFFFUL - offset else {
+    raise UnsupportedFeature("compaction read range is too large")
+  }
+  self.compact_source().read_at(offset, length)
+}
+
+///|
 fn compact_normalize_datatype(
   datatype : Datatype,
   depth~ : Int32 = 0,
@@ -181,12 +203,17 @@ fn Hdf5File::collect_compact_tree(
   if kind != Group {
     return
   }
-  for item in self.editable_links(header) {
-    links.push({ parent_path: path, link: item.link, })
-    if item.link.cache_type == 0U {
+  for link in self.links(header) {
+    let normalized = if link.cache_type == 2U || link.cache_type == 64U {
+      link
+    } else {
+      { ..link, cache_type: 0U, link_target: None, external_path: None, }
+    }
+    links.push({ parent_path: path, link: normalized, })
+    if normalized.cache_type == 0U {
       self.collect_compact_tree(
-        join_path(path, item.link.name),
-        item.link.object_header_address,
+        join_path(path, normalized.name),
+        normalized.object_header_address,
         visited,
         nodes,
         links,
@@ -369,6 +396,7 @@ fn compact_decode_fill_values(
     file.superblock.offset_size,
     file.superblock.length_size,
     file.superblock.base_address,
+    source=file.source,
   )
 }
 
@@ -433,6 +461,100 @@ fn compact_maximum_dimensions(dataspace : Dataspace) -> Array[UInt64?]? {
 }
 
 ///|
+priv struct CompactDatasetValueSource {
+  file : Hdf5File
+  path : String
+  datatype : Datatype
+}
+
+///|
+impl Hdf5ValueSource for CompactDatasetValueSource with fn read_values(
+  self : CompactDatasetValueSource,
+  offset : Array[UInt64],
+  dimensions : Array[UInt64],
+) -> Hdf5WriteValues raise Hdf5Error {
+  compact_read_source_values(
+    self.file,
+    self.path,
+    self.datatype,
+    offset,
+    dimensions,
+  )
+}
+
+///|
+priv struct CompactDatasetChunkSource {
+  file : Hdf5File
+  path : String
+  datatype : Datatype
+}
+
+///|
+impl Hdf5ChunkSource for CompactDatasetChunkSource with fn read_chunk(
+  self : CompactDatasetChunkSource,
+  chunk_index : Int32,
+  offset : Array[UInt64],
+  dimensions : Array[UInt64],
+) -> Hdf5WriteValues raise Hdf5Error {
+  ignore(chunk_index)
+  compact_read_source_values(
+    self.file,
+    self.path,
+    self.datatype,
+    offset,
+    dimensions,
+  )
+}
+
+///|
+fn compact_read_source_values(
+  file : Hdf5File,
+  path : String,
+  datatype : Datatype,
+  offset : Array[UInt64],
+  dimensions : Array[UInt64],
+) -> Hdf5WriteValues raise Hdf5Error {
+  let stride = Array::make(dimensions.length(), 1UL)
+  let selected = file.read_dataset_selection(
+    path,
+    Hyperslab(offset.copy(), dimensions.copy(), stride),
+  )
+  compact_write_values(file, datatype, selected.values)
+}
+
+///|
+fn compact_source_block_dimensions(
+  dimensions : Array[UInt64],
+  element_size : Int32,
+) -> Array[UInt32] {
+  let block_dimensions = Array::make(dimensions.length(), 1U)
+  if dimensions.length() == 0 || element_size <= 0 {
+    return block_dimensions
+  }
+  let target_bytes = 1048576L
+  let mut budget = target_bytes / element_size.to_int64()
+  if budget < 1L {
+    budget = 1L
+  }
+  let mut axis = dimensions.length()
+  while axis > 0 {
+    axis = axis - 1
+    let width = if dimensions[axis] == 0UL { 1UL } else { dimensions[axis] }
+    let available = budget.reinterpret_as_uint64()
+    let selected = if width < available { width } else { available }
+    let encoded = if selected > 0xFFFFFFFFUL {
+      0xFFFFFFFFU
+    } else {
+      selected.to_uint()
+    }
+    let block = if encoded == 0U { 1U } else { encoded }
+    block_dimensions[axis] = block
+    budget = budget / block.to_int64()
+  }
+  block_dimensions
+}
+
+///|
 fn compact_write_plain_dataset(
   writer : Hdf5Writer,
   path : String,
@@ -480,7 +602,7 @@ fn compact_write_external_dataset(
     raise UnsupportedFeature("external storage cannot be filtered")
   }
   let parsed = parse_external_data_slots(
-    file.bytes,
+    file.compact_source(),
     header,
     file.superblock.offset_size,
     file.superblock.length_size,
@@ -585,11 +707,6 @@ fn compact_write_dataset(
         writer.add_null_dataset(node.path, datatype)
         return
       }
-      let values = compact_write_values(
-        file,
-        metadata.datatype,
-        file.read_dataset(node.path).values,
-      )
       let written_fill = compact_fill_write_values(
         file,
         metadata.datatype,
@@ -608,58 +725,102 @@ fn compact_write_dataset(
             )
           None => []
         }
+        let prototype = StructuredValues(datatype, [])
+        let source : &Hdf5ChunkSource = CompactDatasetChunkSource::{
+          file,
+          path: node.path,
+          datatype: metadata.datatype,
+        }
         match compact_maximum_dimensions(metadata.dataspace) {
           Some(maximum) =>
             match written_fill {
               Some(fill_value) =>
-                writer.add_extensible_dataset(
+                writer.add_extensible_dataset_from_source(
                   node.path,
                   metadata.dataspace.dimensions,
                   maximum,
                   metadata.layout.chunk_dimensions,
-                  values,
+                  prototype,
+                  source,
                   fill_value~,
                   filters~,
                 )
               None =>
-                writer.add_extensible_dataset(
+                writer.add_extensible_dataset_from_source(
                   node.path,
                   metadata.dataspace.dimensions,
                   maximum,
                   metadata.layout.chunk_dimensions,
-                  values,
+                  prototype,
+                  source,
                   filters~,
                 )
             }
           None =>
             match written_fill {
               Some(fill_value) =>
-                writer.add_chunked_dataset(
+                writer.add_chunked_dataset_from_source(
                   node.path,
                   metadata.dataspace.dimensions,
                   metadata.layout.chunk_dimensions,
-                  values,
+                  prototype,
+                  source,
                   fill_value~,
                   filters~,
                 )
               None =>
-                writer.add_chunked_dataset(
+                writer.add_chunked_dataset_from_source(
                   node.path,
                   metadata.dataspace.dimensions,
                   metadata.layout.chunk_dimensions,
-                  values,
+                  prototype,
+                  source,
                   filters~,
                 )
             }
+        }
+      } else if metadata.layout.kind() != Compact {
+        let prototype = StructuredValues(datatype, [])
+        let block_dimensions = compact_source_block_dimensions(
+          metadata.dataspace.dimensions,
+          datatype.size,
+        )
+        let source : &Hdf5ValueSource = CompactDatasetValueSource::{
+          file,
+          path: node.path,
+          datatype: metadata.datatype,
+        }
+        match written_fill {
+          Some(fill_value) =>
+            writer.add_dataset_from_source(
+              node.path,
+              metadata.dataspace.dimensions,
+              block_dimensions,
+              prototype,
+              source,
+              fill_value~,
+            )
+          None =>
+            writer.add_dataset_from_source(
+              node.path,
+              metadata.dataspace.dimensions,
+              block_dimensions,
+              prototype,
+              source,
+            )
         }
       } else {
         compact_write_plain_dataset(
           writer,
           node.path,
           metadata.dataspace.dimensions,
-          values,
+          compact_write_values(
+            file,
+            metadata.datatype,
+            file.read_dataset(node.path).values,
+          ),
           written_fill,
-          metadata.layout.kind() == Compact,
+          true,
         )
       }
     }
@@ -741,28 +902,50 @@ fn compact_write_links(
 }
 
 ///|
+fn compact_copy_user_block(
+  file : Hdf5File,
+  sink : &Hdf5Sink,
+  length : Int32,
+) -> Unit raise Hdf5Error {
+  let chunk_size = 1048576
+  let mut offset = 0
+  while offset < length {
+    let remaining = length - offset
+    let count = if remaining < chunk_size { remaining } else { chunk_size }
+    sink.write_at(
+      offset.to_uint64(),
+      file.compact_read_at(offset.to_uint64(), count),
+    )
+    offset = offset + count
+  }
+}
+
+///|
 /// Rebuilds a compact HDF5 image containing only reachable objects and their
-/// live storage.
+/// live storage into a random-access sink.
+///
+/// Dataset values are read from either a bytes-backed or source-backed file in
+/// bounded logical blocks; the writer emits metadata and payloads directly to
+/// `sink`. Compact datasets remain inline, chunked datasets are re-read one
+/// chunk at a time, and contiguous datasets use bounded value-source blocks.
+/// Attribute values and layout metadata remain resident. The sink is reset
+/// before writing and may be partially written if an encoding or I/O error
+/// occurs.
 ///
 /// The rewrite preserves groups, hard/soft/external links, dataset shapes and
-/// values, compact/contiguous/chunked/virtual layouts, supported filters,
-/// attributes, committed datatypes and resolvable references. Unlike an
-/// in-place edit, this creates a fresh writer layout, so obsolete object
-/// headers, metadata heaps, index pages, abandoned chunks and interior holes
-/// are not copied. The original user block is retained by default.
+/// values, supported layouts, filters, attributes, committed datatypes and
+/// resolvable references. Obsolete object headers, metadata heaps, index
+/// pages, abandoned chunks and interior holes are not copied. The original
+/// user block is retained by default.
 ///
 /// `options.page_size` and `options.reserve_bytes` select file-space settings
 /// for continued HDF5 writes. A positive reserve is page-aligned when paged
-/// allocation is selected. This operation requires a bytes-backed file and a
-/// supported value/filter/reference subset; unsupported forms fail without
-/// returning a partially rebuilt image.
-pub fn Hdf5File::compact(
+/// allocation is selected. The sink must not alias the input file.
+pub fn Hdf5File::compact_to(
   self : Hdf5File,
+  sink : &Hdf5Sink,
   options? : Hdf5CompactionOptions,
-) -> Bytes raise Hdf5Error {
-  guard self.source is None else {
-    raise InvalidArgument("file compaction requires a bytes-backed Hdf5File")
-  }
+) -> Unit raise Hdf5Error {
   let (nodes, links) = self.compact_tree()
   let writer = Hdf5Writer::new()
   for filter in self.custom_filters {
@@ -788,11 +971,6 @@ pub fn Hdf5File::compact(
       raise UnsupportedFeature("compaction user block is too large")
     }
     writer.set_user_block(self.superblock.base_address.to_int())
-    let prefix = self.bytes
-      .get_view(start=0, end=self.superblock.base_address.to_int())
-      .unwrap()
-      .to_owned()
-    writer.user_block = prefix
   }
   for node in nodes {
     if node.kind == Group {
@@ -821,5 +999,33 @@ pub fn Hdf5File::compact(
     compact_write_attributes(writer, self, node)
   }
   compact_write_links(writer, links, nodes)
-  writer.encode()
+  writer.write_to(sink)
+  if keep_user_block && self.superblock.base_address > 0UL {
+    compact_copy_user_block(self, sink, self.superblock.base_address.to_int())
+  }
+}
+
+///|
+/// Rebuilds a compact HDF5 image containing only reachable objects and their
+/// live storage.
+///
+/// This is the in-memory counterpart to `compact_to`; it requires a
+/// bytes-backed input and returns the complete output image. Use `compact_to`
+/// for source-backed or large files whose output should not be materialized as
+/// one `Bytes` value.
+pub fn Hdf5File::compact(
+  self : Hdf5File,
+  options? : Hdf5CompactionOptions,
+) -> Bytes raise Hdf5Error {
+  guard self.source is None else {
+    raise InvalidArgument(
+      "in-memory compaction requires a bytes-backed Hdf5File; use compact_to",
+    )
+  }
+  let sink = Hdf5MemorySink::new()
+  match options {
+    Some(value) => self.compact_to(sink, options=value)
+    None => self.compact_to(sink)
+  }
+  sink.to_bytes()
 }

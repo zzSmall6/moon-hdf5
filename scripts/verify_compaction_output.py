@@ -89,7 +89,11 @@ def verify_continued_write(path: Path) -> None:
         )
 
 
-def main(fragmented_path: Path, compacted_path: Path) -> None:
+def main(
+    fragmented_path: Path,
+    compacted_path: Path,
+    streamed_path: Path,
+) -> None:
     if h5py.version.hdf5_version != "1.14.6":
         raise RuntimeError(
             f"expected HDF5 1.14.6, found {h5py.version.hdf5_version}"
@@ -97,21 +101,26 @@ def main(fragmented_path: Path, compacted_path: Path) -> None:
     assert h5py.version.hdf5_version == "1.14.6"
     fragmented = fragmented_path.read_bytes()
     compacted = compacted_path.read_bytes()
+    streamed = streamed_path.read_bytes()
     assert len(compacted) * 4 < len(fragmented), (
         len(compacted),
         len(fragmented),
     )
+    assert streamed == compacted
     expected_user_block = b"moon-hdf5 compaction demo" + bytes(512 - 25)
     assert compacted[:512] == fragmented[:512] == expected_user_block
 
-    verify_contents(compacted_path)
+    for path in (compacted_path, streamed_path):
+        verify_contents(path)
     verify_continued_write(compacted_path)
+    verify_continued_write(streamed_path)
     print(f"Verified compacted {compacted_path} with h5py {h5py.__version__}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         raise SystemExit(
-            "usage: verify_compaction_output.py <fragmented.h5> <compacted.h5>"
+            "usage: verify_compaction_output.py "
+            "<fragmented.h5> <compacted.h5> <streamed.h5>"
         )
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))

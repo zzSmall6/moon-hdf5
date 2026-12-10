@@ -394,8 +394,14 @@ address-based walk keeps hard aliases valid and avoids copying unreachable
 trees, stale symbol-table entries, abandoned heaps or index pages, replaced
 chunks, free-space holes and trailing bytes beyond the old end of file.
 
-The operation writes a fresh `Hdf5Writer` image instead of deleting bytes in
-place. Groups, committed datatypes, datasets, attributes, fill values, filter
+`Hdf5File::compact_to(sink)` builds a fresh `Hdf5Writer` and streams the result
+directly through a caller-provided random-access `Hdf5Sink` instead of deleting
+bytes in place. `Hdf5File::compact()` is the bytes-backed convenience form that
+collects the same sink output into one image. The sink must not alias the input
+and is reset before writing, but may remain partially written if an encoding or
+I/O error occurs.
+
+Groups, committed datatypes, datasets, attributes, fill values, filter
 pipelines and links are reconstructed in dependency order. Compact,
 contiguous, chunked and virtual layouts are retained when representable by the
 writer; compact storage falls back to contiguous when its values no longer fit
@@ -403,6 +409,16 @@ an inline header. External raw-data datasets keep their file names, offsets and
 sizes without copying the external bytes. Values are decoded through the
 reader, references are resolved to stable paths and re-encoded, and custom
 filters registered on the input are registered on the output.
+
+Contiguous values are read through `Hdf5ValueSource` in logical blocks targeting
+approximately 1 MiB, clipped to the dataspace edge and datatype size. Chunked
+and extensible datasets are read through `Hdf5ChunkSource` one chunk at a time.
+Compact datasets stay inline because they are object-header metadata, and
+attribute values plus layout/index metadata remain resident. Variable-length
+and reference values are converted one source block or chunk at a time. Source
+callbacks must be repeatable because address planning can request a payload
+again; vlen/reference-heavy blocks can still allocate their decoded heap values
+transiently.
 
 Reference widths follow the writer's format: four-byte legacy object and
 region references become the standard eight- and twelve-byte forms, while
@@ -412,14 +428,16 @@ reference changes width, following compound offsets are repacked and padding
 is zero-filled. Fixed-string padding and charset metadata are preserved.
 
 By default a pre-existing paged page size is retained, the original user block
-is copied verbatim, and no raw reserve is added. `Hdf5CompactionOptions` can
-select a page size, request a page-aligned reserve for continued HDF5 writes,
-or drop the user block. The result is a complete new byte image; unsupported
-values, filters, references or layouts raise without returning a partial
-rewrite. The input must be bytes-backed. Compaction does not make ordinary
-in-place edits compact, and it does not claim a complete general-purpose page
-allocator: subsequent allocations still use the writer's documented raw-space
-manager and append paths.
+is copied verbatim in bounded reads after the writer output is complete, and no
+raw reserve is added. `Hdf5CompactionOptions` can select a page size, request a
+page-aligned reserve for continued HDF5 writes, or drop the user block.
+`compact_to` accepts bytes- or source-backed input; `compact()` additionally
+requires bytes-backed input and materializes the result. Unsupported values,
+filters, references or layouts raise instead of silently producing a truncated
+logical rewrite. Compaction does not make ordinary in-place edits compact, and
+it does not claim a complete general-purpose page allocator: subsequent
+allocations still use the writer's documented raw-space manager and append
+paths.
 
 Writer-produced groups include group-info messages and store the next unused
 link creation order. Shared-message output includes checksummed SOHM lists

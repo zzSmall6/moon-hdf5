@@ -1,8 +1,8 @@
 ///|
 fn run(args : Array[String]) -> Int32 {
-  if args.length() != 3 {
+  if args.length() != 4 {
     eprintln(
-      "usage: moon run src/cmd/compaction_demo -- <fragmented.h5> <compacted.h5>",
+      "usage: moon run src/cmd/compaction_demo -- <fragmented.h5> <compacted.h5> <streamed.h5>",
     )
     return 2
   }
@@ -65,6 +65,10 @@ fn run(args : Array[String]) -> Int32 {
     }
     let compacted = @lib.Hdf5File::parse(edited).compact(options~)
     @fs.write_bytes_to_file(args[2], compacted)
+    let streamed_sink = @lib.Hdf5MemorySink::new()
+    @lib.Hdf5File::parse_source(edited).compact_to(streamed_sink, options~)
+    let streamed = streamed_sink.to_bytes()
+    @fs.write_bytes_to_file(args[3], streamed)
     println(
       "wrote " +
       args[1] +
@@ -74,6 +78,10 @@ fn run(args : Array[String]) -> Int32 {
       args[2] +
       " (" +
       compacted.length().to_string() +
+      " bytes) and " +
+      args[3] +
+      " (" +
+      streamed.length().to_string() +
       " bytes)",
     )
     0

@@ -362,3 +362,189 @@ test "compaction preserves generic version-4 references and string layouts" {
     _ => abort("expected compacted ASCII strings")
   }
 }
+
+///|
+test "source-backed compaction bounds contiguous value reads" {
+  let writer = Hdf5Writer::new()
+  writer.set_user_block_content(b"streaming compaction")
+  writer.add_dataset(
+    "/keep",
+    [300000UL],
+    Int32Values(Array::makei(300000, index => index * 5 - 17)),
+  )
+  writer.add_compact_dataset("/small", [3UL], Int32Values([7, 8, 9]))
+  writer.add_dataset(
+    "/discard",
+    [262144UL],
+    Int32Values(Array::makei(262144, index => index)),
+  )
+  let edited = Hdf5File::parse(writer.encode()).delete_object("/discard")
+  let source = CountingSource::{
+    bytes: edited,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let file = Hdf5File::parse_source(sources[0])
+  let sink = Hdf5MemorySink::new()
+  let options : Hdf5CompactionOptions = {
+    page_size: 4096,
+    reserve_bytes: 8192,
+    keep_user_block: true,
+  }
+  file.compact_to(sink, options~)
+  let compacted = sink.to_bytes()
+  assert_true(compacted.length() < edited.length())
+  assert_true(source.largest_read <= 1048576)
+  assert_true(source.reads > 1)
+
+  let result = Hdf5File::parse(compacted)
+  assert_eq(result.read_dataset_metadata("/keep").layout.kind(), Contiguous)
+  assert_eq(result.read_dataset_metadata("/small").layout.kind(), Compact)
+  assert_eq(integer_values(result.read_dataset("/keep"))[0], -17L)
+  assert_eq(integer_values(result.read_dataset("/keep"))[299999], 1499978L)
+  assert_eq(integer_values(result.read_dataset("/small")), [7L, 8L, 9L])
+  assert_false(result.exists("/discard"))
+  assert_eq(compacted[0], b's')
+  let info = result.file_space_info().unwrap()
+  assert_true(info.strategy == Paged)
+  assert_eq(info.page_size, 4096UL)
+}
+
+///|
+test "source-backed compaction streams references vlen and SZIP chunks" {
+  let writer = Hdf5Writer::new()
+  writer.add_dataset("/target", [3UL], Int32Values([10, 20, 30]))
+  writer.add_dataset(
+    "/refs",
+    [3UL],
+    ObjectReferenceValues([Some("/target"), Some("/names"), None]),
+  )
+  writer.add_dataset(
+    "/names",
+    [3UL],
+    VariableStringValues(["alpha", "beta", "gamma"]),
+  )
+  writer.add_chunked_dataset(
+    "/szip",
+    [6UL, 8UL],
+    [3U, 8U],
+    Int32Values(Array::makei(48, index => index * 7 - 100)),
+    filters=[Szip(NearestNeighbor, 8)],
+  )
+  let original = writer.encode()
+  let source = CountingSource::{
+    bytes: original,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let sink = Hdf5MemorySink::new()
+  Hdf5File::parse_source(sources[0]).compact_to(sink)
+  let compacted = Hdf5File::parse(sink.to_bytes())
+  assert_true(source.largest_read < original.length())
+  assert_eq(integer_values(compacted.read_dataset("/target")), [10L, 20L, 30L])
+  let references = reference_value_bytes(compacted.read_dataset("/refs"))
+  assert_eq(
+    compacted.resolve_object_reference(references[0]).unwrap().path,
+    Some("/target"),
+  )
+  assert_eq(
+    compacted.resolve_object_reference(references[1]).unwrap().path,
+    Some("/names"),
+  )
+  assert_true(compacted.resolve_object_reference(references[2]) is None)
+  match compacted.read_dataset("/names").values {
+    Strings(values) => assert_eq(values, ["alpha", "beta", "gamma"])
+    _ => abort("expected streamed variable-length strings")
+  }
+  assert_eq(
+    integer_values(compacted.read_dataset("/szip")),
+    Array::makei(48, index => (index * 7 - 100).to_int64()),
+  )
+}
+
+///|
+test "source-backed compaction reads version-1 symbol tables" {
+  let bytes = @fs.read_file_to_bytes("testdata/basic_v0.h5")
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let sink = Hdf5MemorySink::new()
+  Hdf5File::parse_source(sources[0]).compact_to(sink) catch {
+    error => fail("compact version-1 symbol table: " + error.message())
+  }
+  let compacted = Hdf5File::parse(sink.to_bytes())
+  assert_eq(
+    integer_values(compacted.read_dataset("/group/values")).length(),
+    10,
+  )
+  assert_eq(compacted.attributes("/group")[0].name, "answer")
+}
+
+///|
+test "source-backed compaction preserves variable-length fills" {
+  let bytes = @fs.read_file_to_bytes("testdata/vlen_fills.h5")
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let sink = Hdf5MemorySink::new()
+  Hdf5File::parse_source(sources[0]).compact_to(sink) catch {
+    error => fail("compact variable-length fills: " + error.message())
+  }
+  let compacted = Hdf5File::parse(sink.to_bytes())
+  assert_eq(string_values(compacted.read_dataset("/contiguous")), [
+    "missing", "missing", "missing", "missing",
+  ])
+  assert_eq(string_values(compacted.read_dataset("/chunked")), [
+    "first", "fallback", "fallback", "fallback", "fallback", "last",
+  ])
+  assert_eq(string_values(compacted.read_dataset("/extensible")), [
+    "grow", "grow", "grow", "grow", "grow",
+  ])
+}
+
+///|
+test "source-backed compaction preserves external raw storage" {
+  let bytes = @fs.read_file_to_bytes("testdata/external_storage.h5")
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let sink = Hdf5MemorySink::new()
+  Hdf5File::parse_source(sources[0]).compact_to(sink) catch {
+    error => fail("compact external storage: " + error.message())
+  }
+  let resolver = Hdf5Resolver::new(sink.to_bytes())
+  for index in 0..<2 {
+    resolver.add_source(
+      "external_storage_" + index.to_string() + ".bin",
+      @fs.read_file_to_bytes(
+        "testdata/external_storage_" + index.to_string() + ".bin",
+      ),
+    )
+  }
+  resolver.add_source(
+    "external_storage_offset.bin",
+    @fs.read_file_to_bytes("testdata/external_storage_offset.bin"),
+  )
+  assert_eq(integer_values(resolver.read_dataset("/multi")), [
+    0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L,
+  ])
+  assert_eq(integer_values(resolver.read_dataset("/offset")), [
+    101L, 102L, 103L, 104L,
+  ])
+}

@@ -53,6 +53,9 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   object headers, heaps, index pages, abandoned chunks and interior holes are
   not copied. Optional page size/reserve settings keep later HDF5 writes
   efficient, and the original user block is retained by default.
+  `Hdf5File::compact_to(sink)` accepts source-backed files and streams
+  contiguous data in bounded blocks and chunked data one chunk at a time,
+  without materializing the complete output image.
 - **Inspect/reuse space:** `file_space_info` and `free_space_managers` inspect
   persisted sections. Contiguous allocation and `relocate_dataset_storage`
   reuse persistent aggregate raw-data space; relocation supports contiguous
@@ -88,7 +91,9 @@ This is a common-file subset, not a complete libhdf5 replacement. SWMR,
 parallel HDF5 and non-seekable output are outside the current implementation.
 In-place edits reuse or append storage but do not shrink files or collect
 abandoned metadata; call `compact()` when a fresh image is required. Compaction
-requires a bytes-backed file and the supported value/filter/reference subset.
+requires the supported value/filter/reference subset. `compact_to` supports
+bytes- or source-backed inputs and a caller-provided sink; `compact()` remains
+the in-memory convenience form.
 
 Single dataset/selection results and ordinary writer inputs remain resident;
 iterators and source callbacks bound value buffers. Variable-length streaming
@@ -107,7 +112,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-627 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+632 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 
