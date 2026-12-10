@@ -519,14 +519,19 @@ fn Hdf5File::write_space_sections(
 }
 
 ///|
-/// Mutable view of the raw-data free-space managers. Paged files have a small
-/// DRAW manager and a generic large manager; non-paged files have one simple
-/// DRAW manager. All addresses are stored file addresses.
+/// Mutable view of the persistent metadata and raw-data free-space managers.
+/// Paged files have separate small metadata/DRAW managers plus a shared generic
+/// large manager; non-paged files have one simple manager for each class. All
+/// addresses are stored file addresses.
 priv struct RawSpaceState {
   info : Hdf5FileSpaceInfo
   page_size : UInt64
   threshold : UInt64
   all_managers : Array[Hdf5FreeSpaceManager]
+  metadata_manager : Hdf5FreeSpaceManager?
+  metadata_maximum : UInt64
+  mut metadata_sections : Array[Hdf5FreeSection]
+  mut metadata_changed : Bool
   direct_manager : Hdf5FreeSpaceManager?
   direct_maximum : UInt64
   mut direct_sections : Array[Hdf5FreeSection]
@@ -565,6 +570,27 @@ fn Hdf5File::raw_space_state(
   let offset_size = self.superblock.offset_size
   let page_size = file_space_page_size(info)
   let managers = self.free_space_managers()
+  let metadata_address = metadata_space_manager_address(info, offset_size)
+  let metadata_manager = find_space_manager(managers, metadata_address)
+  if metadata_address is Some(_) && metadata_manager is None {
+    raise InvalidField("metadata free-space manager address is unresolved")
+  }
+  let metadata_section_type = space_manager_section_type(
+    info, metadata_space_manager_slot,
+  )
+  let metadata_maximum = match metadata_manager {
+    Some(manager) => {
+      guard space_manager_has_valid_sections(
+        manager, metadata_section_type, page_size,
+      ) else {
+        raise UnsupportedFeature(
+          "metadata space reuse requires manager-local sections without ghosts",
+        )
+      }
+      self.space_manager_maximum(manager)
+    }
+    None => space_manager_maximum_size(self.superblock.length_size)
+  }
   let direct_address = raw_space_manager_address(info, offset_size)
   let direct_manager = find_space_manager(managers, direct_address)
   if direct_address is Some(_) && direct_manager is None {
@@ -607,6 +633,13 @@ fn Hdf5File::raw_space_state(
     page_size,
     threshold: info.threshold,
     all_managers: managers,
+    metadata_manager,
+    metadata_maximum,
+    metadata_sections: match metadata_manager {
+      Some(manager) => manager.sections.copy()
+      None => []
+    },
+    metadata_changed: false,
     direct_manager,
     direct_maximum,
     direct_sections: match direct_manager {
@@ -710,6 +743,53 @@ fn RawSpaceState::add_small_section(
 }
 
 ///|
+fn RawSpaceState::add_metadata_small_section(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  let sections = self.metadata_sections.copy()
+  sections.push({ address, size, section_type: 1, })
+  let normalized = space_coalesce_class(
+    sections,
+    self.metadata_maximum,
+    1,
+    self.page_size,
+  )
+  let remaining : Array[Hdf5FreeSection] = []
+  let complete_pages : Array[Hdf5FreeSection] = []
+  for section in normalized {
+    guard section.size <= self.page_size else {
+      raise InvalidField("small metadata section crosses a page boundary")
+    }
+    if section.size == self.page_size {
+      complete_pages.push({
+        address: section.address,
+        size: section.size,
+        section_type: 2,
+      })
+    } else {
+      remaining.push(section)
+    }
+  }
+  self.metadata_sections = remaining
+  self.metadata_changed = true
+  if !complete_pages.is_empty() {
+    let large = self.large_sections.copy()
+    for section in complete_pages {
+      large.push(section)
+    }
+    self.large_sections = space_coalesce_class(
+      large,
+      self.large_maximum,
+      2,
+      self.page_size,
+    )
+    self.large_changed = true
+  }
+}
+
+///|
 fn RawSpaceState::release(
   self : RawSpaceState,
   address : UInt64,
@@ -724,6 +804,39 @@ fn RawSpaceState::release(
     self.add_large_section(address, size)
   } else {
     self.add_small_section(address, size)
+  }
+}
+
+///|
+fn RawSpaceState::release_metadata(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Unit raise Hdf5Error {
+  guard size > 0UL && address <= 0xFFFFFFFFFFFFFFFFUL - size else {
+    raise InvalidField("invalid released metadata region")
+  }
+  if self.page_size == 0UL {
+    let sections = self.metadata_sections.copy()
+    sections.push({
+      address,
+      size,
+      section_type: space_manager_section_type(
+        self.info,
+        metadata_space_manager_slot,
+      ),
+    })
+    self.metadata_sections = space_coalesce_class(
+      sections,
+      self.metadata_maximum,
+      space_manager_section_type(self.info, metadata_space_manager_slot),
+      0UL,
+    )
+    self.metadata_changed = true
+  } else if size >= self.page_size {
+    self.add_large_section(address, size)
+  } else {
+    self.add_metadata_small_section(address, size)
   }
 }
 
@@ -813,6 +926,10 @@ fn RawSpaceState::has_backing_space(self : RawSpaceState) -> Bool {
 
 ///|
 fn RawSpaceState::reset(self : RawSpaceState) -> Unit {
+  self.metadata_sections = match self.metadata_manager {
+    Some(manager) => manager.sections.copy()
+    None => []
+  }
   self.direct_sections = match self.direct_manager {
     Some(manager) => manager.sections.copy()
     None => []
@@ -821,6 +938,7 @@ fn RawSpaceState::reset(self : RawSpaceState) -> Unit {
     Some(manager) => manager.sections.copy()
     None => []
   }
+  self.metadata_changed = false
   self.direct_changed = false
   self.large_changed = false
 }
@@ -832,6 +950,33 @@ fn Hdf5File::commit_raw_space_state(
   output : FixedArray[Byte],
   tail : @buffer.Buffer,
 ) -> Unit raise Hdf5Error {
+  let metadata_type = space_manager_section_type(
+    state.info,
+    metadata_space_manager_slot,
+  )
+  let metadata = space_coalesce_class(
+    state.metadata_sections,
+    state.metadata_maximum,
+    metadata_type,
+    state.page_size,
+  ).filter(section => section.size >= state.threshold)
+  match state.metadata_manager {
+    Some(manager) =>
+      if state.metadata_changed {
+        self.write_space_sections(manager, metadata, output, tail)
+      }
+    None =>
+      if !metadata.is_empty() {
+        self.create_space_manager(
+          state.info,
+          metadata_space_manager_slot,
+          metadata_type,
+          metadata,
+          output,
+          tail,
+        )
+      }
+  }
   let direct_type = space_manager_section_type(
     state.info,
     raw_space_manager_slot,

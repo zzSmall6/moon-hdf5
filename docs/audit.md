@@ -46,7 +46,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 632 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 639 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -455,6 +455,38 @@ byte-identical in the release fixture, and both pass the independent h5py
 reserve and continued-write checks. The image shrinks from 1,054,991 to 17,168
 bytes.
 
+## Post-release in-place metadata reclamation
+
+Documented rebuilds now return superseded metadata to the persistent metadata
+free-space manager instead of leaving it referred to only by the append history.
+Object-header rebuilds release the previous continuation chunk and replaced
+dense link/attribute heaps and v2 B-trees. Symbol-table conversion releases its
+local heap, group B-tree and symbol nodes. Metadata releases use free-space
+manager slot 0; non-paged files coalesce class-local sections, while paged files
+keep sub-page releases in the metadata/DRAW path and promote complete pages to
+the generic large manager. The image itself is never shortened.
+
+`delete_object` removes every hard alias, then compares reachable object
+addresses before and after the edit. Every newly unreachable subtree object
+contributes its headers, continuations, dense metadata, symbol table, chunk
+indexes and virtual heap. Global heap collections referenced by removed objects
+or attributes are released only when no surviving object, attribute or fill
+value still references them; shared GCOL payloads remain. The conservative
+raw-payload rules are unchanged: a deleted dataset can release its eligible
+fixed-width payload, but deleting a group does not release descendant dataset
+payloads.
+
+Seven regressions extend the suite from 632 to 639 tests per target. They cover
+dense link and dense attribute replacement, deleted fixed-array/extensible-
+array/v2 chunk indexes, v1 chunk B-tree extent enumeration, group subtree
+reclamation, variable-length fill reachability and vlen attribute deletion.
+`verify_metadata_reclaim.py` independently creates persistent HDF5 1.14.6 files
+with a dense group and a v1 chunk index, deletes them through MoonBit, verifies
+the former object/header and chunk addresses are covered by
+`H5Fget_free_sections`, reconciles `H5Fget_freespace`, and confirms HDF5 can
+continue allocating into the released space. The release check runs this
+interoperability test alongside the native/wasm suites.
+
 ## Migration and retained boundaries
 
 Shrinking now discards removed fixed-width values permanently; callers must
@@ -468,11 +500,14 @@ preserved; `set_file_space_reserve`, `set_file_space_page_size`,
 `Hdf5Writer::add_hard_link`, `Hdf5SzipMode`, `Szip`,
 `Hdf5CompactionOptions` and `Hdf5File::compact` are additive APIs.
 
-SWMR, MPI/parallel output, non-seekable sinks, automatic in-place garbage
+SWMR, MPI/parallel output, non-seekable sinks, arbitrary background garbage
 collection and a complete page-strategy allocator remain outside this subset.
-Reclamation is an explicit `compact()` or source/sink `compact_to()` rebuild
-over the supported value/filter/reference subset, not background mutation or an
-in-place allocator.
+Documented edits and object deletion reclaim their owned metadata in place when
+a persistent manager exists; a deleted group retains descendant raw payloads,
+and resize retains old index pages and heap collections. Whole-file reclamation
+remains an explicit `compact()` or source/sink `compact_to()` rebuild over the
+supported value/filter/reference subset. In-place reclamation is not an
+arbitrary-liveness allocator.
 Malformed-input detection is not exhaustive, and recorded free sections are not
 a liveness proof for arbitrary corrupt files. Memory, datatype and mapping
 limits are stated in the compatibility matrix and design document.

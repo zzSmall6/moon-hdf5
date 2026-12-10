@@ -272,8 +272,18 @@ appends v2 headers and attaches through the same link-rebuild path.
 `delete_object` removes every hard link to the target and rejects the root;
 soft and external links remain unresolved.
 
-Metadata edits append bytes. Superseded object headers, heaps, symbol tables and
-indexes remain unreferenced. Contiguous allocation can reuse an existing
+Metadata edits append replacement headers, heaps and indexes, then return
+superseded storage to the persistent metadata free-space manager. Object-header
+rebuilds release old continuation chunks and replaced dense link/attribute
+heaps and v2 B-trees; symbol-table conversion releases its local heap, group
+B-tree and symbol nodes. When object deletion makes a subtree unreachable, its
+object headers, continuations, dense storage, symbol tables, chunk indexes and
+virtual heaps are collected after the final hard link is removed. Global heap
+collections referenced only by removed objects or attributes release their
+GCOL payloads; a collection retained by any surviving object, attribute or
+fill value is preserved. Metadata releases use the persistent metadata manager
+slot and are ignored when no supported persisted file-space strategy exists.
+The file is never shrunk. Contiguous allocation can reuse an existing
 persistent aggregate or paged raw manager; `relocate_dataset_storage` also
 returns the old payload region. Non-paged allocation uses aligned best fit,
 preserves split remnants and coalesces adjacent simple sections. Paged files
@@ -281,15 +291,16 @@ route sub-page storage through the DRAW manager and page-sized or larger storage
 through the generic large manager. Small allocation prefers DRAW, otherwise
 carves an aligned page from the large manager and keeps the remainder as a small
 section; a released complete page is promoted back to the large manager.
-FSHD/FSSE counts, sizes and checksums are rewritten; serialized images retain
-their capacity or append when they grow. Empty managers clear their section
-allocation. Version-1 allocation boundaries are updated for subsequent HDF5
-writes. Relocation creates a missing DRAW or large manager slot when released
-storage needs recording; ordinary allocation only updates installed managers.
-The file is never shrunk. `set_file_space_reserve` explicitly creates a raw
-manager in new files: output appends a zero-filled reserve, FSHD/FSSE metadata
-and a checksummed superblock extension. Allocation addresses remain relative to
-the user-block base. The reserve is optional and zero disables it.
+Sub-page metadata releases stay in the metadata/DRAW class; complete pages are
+promoted to the large manager. FSHD/FSSE counts, sizes and checksums are
+rewritten; serialized images retain their capacity or append when they grow.
+Empty managers clear their section allocation. Version-1 allocation boundaries
+are updated for subsequent HDF5 writes. Relocation creates a missing DRAW or
+large manager slot when released storage needs recording; ordinary allocation
+only updates installed managers. `set_file_space_reserve` explicitly creates a
+raw manager in new files: output appends a zero-filled reserve, FSHD/FSSE
+metadata and a checksummed superblock extension. Allocation addresses remain
+relative to the user-block base. The reserve is optional and zero disables it.
 `set_file_space_page_size` selects the persistent paged strategy and records
 the requested page size. Paged reserves start on a page boundary; reserves
 smaller than one page use the DRAW slot and class, while page-or-larger reserves
@@ -314,20 +325,28 @@ growing filtered chunks allocate from the original free sections or append
 when no section fits. Replaced storage and shrink tails are held separately
 until every chunk and index update succeeds, so later writes cannot overwrite
 input bytes still needed by the patch. The final image then coalesces releases,
-applies the manager threshold and writes the manager once. Index rebuilds and
-new vlen heaps retain their existing append paths; their abandoned metadata
-and heap bytes are not reclaimed.
+applies the manager threshold and writes the manager once. Attribute and link
+rebuilds return replaced continuation chunks and dense metadata to the metadata
+manager after the new messages are laid out. Global heap collections referenced
+by the edited object before the rebuild are released only when no object,
+attribute or fill value in the resulting image still references them.
+Chunk-index pages rebuilt by resize retain their existing append path.
 
-Dataset deletion prepares a conservative release plan before modifying links,
-then commits the manager update only after every hard alias is removed. It
+Dataset deletion prepares a conservative raw-payload release plan before
+modifying links, then commits it only after every hard alias is removed. It
 returns fixed-width internal contiguous/explicit-index chunk payloads and the
-entire early-allocated dense array of an unfiltered implicit chunk index, not
-headers, indexes or heaps. Reachable reference datatypes in datasets or
-attributes disable reclamation; vlen targets, uncertain traversal, other vlen
-or virtual datasets, and filtered implicit indexes are also excluded
-conservatively. Other reachable dataset payloads, including the maximum-grid
-arrays of live implicit indexes, are checked for overlapping raw regions.
-Deleting a link alone or a group does not reclaim payloads.
+entire early-allocated dense array of an unfiltered implicit chunk index.
+Reachable reference datatypes in datasets or attributes disable raw-payload
+reclamation; vlen targets, uncertain traversal, other vlen or virtual datasets,
+and filtered implicit indexes are also excluded conservatively. Other reachable
+dataset payloads, including the maximum-grid arrays of live implicit indexes,
+are checked for overlapping raw regions. After the final hard link is removed,
+the metadata of every newly unreachable object is reclaimed, including headers,
+continuations, dense heaps and indexes, symbol tables, chunk indexes and virtual
+heaps. GCOL payloads are reclaimed when no surviving object, attribute or fill
+value references them. Deleting a link alone does not reclaim storage. Deleting
+a group reclaims its unreachable subtree metadata and unshared GCOL payloads,
+but descendant dataset raw payloads are not released by that operation.
 
 Implicit chunk indexes resize within their bounded maximum dimensions without
 reallocating the reserved maximum-grid span. Shrinking fills discarded elements
@@ -374,8 +393,9 @@ not delete objects still used by another slot or the fill message. The clone
 walk recurses through sequences, compounds, arrays, nested strings and legacy
 or version-4 region/attribute references. Version-4 same-file object references
 remain inline. Collections split at 65,535 objects and must fit the file length
-width. In-place shrinking leaves old heaps allocated; explicit compaction is
-the whole-file reclamation path. Heap payloads are buffered per batch, and partial
+width. In-place shrinking leaves its old index pages and heap collections
+allocated; explicit compaction is the whole-file reclamation path. Heap payloads
+are buffered per batch, and partial
 sanitization supports only shuffle/deflate. Strings and compound/array boundary
 values are cloned in sanitized chunks. Sequences, including sequences of
 references or nested variable-length values, clone every allocated retained

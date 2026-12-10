@@ -24,6 +24,39 @@ fn raw_allocation_free_total(file : Hdf5File) -> UInt64 raise Hdf5Error {
 }
 
 ///|
+fn metadata_allocation_free_total(file : Hdf5File) -> UInt64 raise Hdf5Error {
+  let info = file.file_space_info().unwrap()
+  let address = match
+    metadata_space_manager_address(info, file.superblock.offset_size) {
+    Some(address) => address
+    None => return 0UL
+  }
+  for manager in file.free_space_managers() {
+    if manager.address == address {
+      return manager.total_space
+    }
+  }
+  0UL
+}
+
+///|
+fn free_sections_contain(
+  file : Hdf5File,
+  address : UInt64,
+  size : UInt64,
+) -> Bool raise Hdf5Error {
+  for manager in file.free_space_managers() {
+    for section in manager.sections {
+      if section.address <= address &&
+        address + size <= section.address + section.size {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 test "simple free-space allocation splits aligns and selects best fit" {
   let sections = [
     { address: 1UL, size: 100UL, section_type: 0, },

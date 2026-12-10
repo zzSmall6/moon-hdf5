@@ -109,6 +109,8 @@ def verify() -> None:
             before, chunk_address, chunk_size, keep_address, keep_size = create_source(
                 source, offset_size, length_size, filtered, userblock
             )
+            with h5py.File(source, "r") as handle:
+                target_header = h5py.h5o.get_info(handle["data"].id).addr
 
             run_demo("resize_demo", str(source), str(shrunk), "/data", "0,4")
             with h5py.File(shrunk, "r+") as handle:
@@ -140,7 +142,11 @@ def verify() -> None:
             with h5py.File(deleted, "r") as handle:
                 assert "data" not in handle
                 assert free_sections(handle, 3) == [(chunk_address, chunk_size)]
-                assert handle.id.get_freespace() == before + chunk_size
+                assert handle.id.get_freespace() >= before + chunk_size
+                assert any(
+                    start <= target_header < start + length
+                    for start, length in free_sections(handle, 0)
+                )
 
             run_demo(
                 "free_space_demo",

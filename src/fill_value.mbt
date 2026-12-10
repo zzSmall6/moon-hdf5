@@ -17,16 +17,16 @@ fn datatype_contains_vlen(datatype : Datatype) -> Bool {
 }
 
 ///|
-fn dataset_fill_value(
+fn dataset_fill_value_info(
   header : ObjectHeader,
   datatype : Datatype,
-) -> Bytes raise Hdf5Error {
+) -> (Bool, Bytes) raise Hdf5Error {
   let message = match header.first(msg_fill_value) {
     Some(message) => message
     None =>
       match header.first(msg_fill_value_old) {
         Some(message) => message
-        None => return b""
+        None => return (false, b"")
       }
   }
   guard (message.flags.to_int() & 0x02) == 0 else {
@@ -63,19 +63,28 @@ fn dataset_fill_value(
     // payload so malformed messages are still rejected, but do not use it.
     fill_enabled = defined && writing != 1
     if !has_value {
-      return b""
+      return (fill_enabled, b"")
     }
   }
   let size = reader.read_u32_le().reinterpret_as_int()
   guard size >= 0 else { raise InvalidField("invalid fill value size") }
   if size == 0 {
-    return b""
+    return (fill_enabled, b"")
   }
   guard size >= datatype.size else {
     raise InvalidField("fill value size does not match datatype")
   }
   let fill = reader.read_bytes(size)
-  if fill_enabled {
+  (fill_enabled, fill)
+}
+
+///|
+fn dataset_fill_value(
+  header : ObjectHeader,
+  datatype : Datatype,
+) -> Bytes raise Hdf5Error {
+  let (enabled, fill) = dataset_fill_value_info(header, datatype)
+  if enabled && fill.length() > 0 {
     Reader::new(fill).read_bytes(datatype.size)
   } else {
     b""

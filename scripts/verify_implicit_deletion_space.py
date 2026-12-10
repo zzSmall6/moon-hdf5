@@ -31,6 +31,7 @@ def verify() -> None:
         first = target.id.get_chunk_info(0)
         assert first.size == chunk_size
         address = first.byte_offset
+        header_address = h5py.h5o.get_info(target.id).addr
         free_before = handle.id.get_freespace()
         live = handle["implicit/live"][:]
         keep = handle["keep"][:]
@@ -41,9 +42,13 @@ def verify() -> None:
         edit("delete", source, "/implicit/deleted", output)
         with h5py.File(output, "r") as handle:
             assert "implicit/deleted" not in handle
-            assert handle.id.get_freespace() == free_before + storage_size
+            assert handle.id.get_freespace() >= free_before + storage_size
             free_sections = sections(handle)
-            assert sum(length for _, length in free_sections) == free_before + storage_size
+            assert sum(length for _, length in free_sections) == handle.id.get_freespace()
+            assert any(
+                start <= header_address < start + length
+                for start, length in free_sections
+            )
             assert any(
                 start <= address and address + storage_size <= start + length
                 for start, length in free_sections

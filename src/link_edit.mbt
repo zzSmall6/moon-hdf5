@@ -753,11 +753,15 @@ pub fn Hdf5File::delete_link(
 /// unreachable when its final hard link is removed. This function also removes
 /// hard links in other groups so aliases cannot keep the object reachable.
 /// Soft and external links are left untouched and may subsequently dangle. The
-/// root group cannot be deleted. Deleted object metadata remains allocated.
-/// Eligible fixed-width dataset payloads are returned
-/// to an existing persistent aggregate raw manager when no reachable reference
-/// datatype is present. Vlen data, group descendants and unsupported storage
-/// remain allocated. Deleting a link alone does not reclaim storage.
+/// root group cannot be deleted. Metadata for objects that become unreachable
+/// is returned to the persistent metadata free-space manager, including object
+/// headers/continuations, dense heaps and indexes, symbol tables, chunk indexes
+/// and virtual heaps. Global heap collections are released when no surviving
+/// object, attribute or fill references them. Eligible fixed-width target
+/// dataset payloads are returned to a persistent aggregate raw manager when no
+/// reachable reference datatype is present. Descendant dataset payloads of a
+/// deleted group and unsupported storage remain allocated. Deleting a link
+/// alone does not reclaim storage.
 pub fn Hdf5File::delete_object(
   self : Hdf5File,
   path : String,
@@ -769,6 +773,7 @@ pub fn Hdf5File::delete_object(
   guard target.address != self.root_address() else {
     raise InvalidArgument("the root group cannot be deleted")
   }
+  let old_addresses = self.reachable_object_addresses()
   let reclaimed = self.prepare_deleted_storage(target)
   let group_addresses = [self.root_address()]
   for node in self.walk() {
@@ -804,5 +809,8 @@ pub fn Hdf5File::delete_object(
   guard removed else {
     raise InvalidArgument("object has no removable hard link: " + path)
   }
-  finish_chunk_space_patch(bytes, reclaimed)
+  let patched = finish_chunk_space_patch(bytes, reclaimed)
+  let final_file = Hdf5File::parse(patched)
+  let release = self.unreachable_storage_sections(final_file, old_addresses)
+  final_file.commit_metadata_release_bytes(release)
 }

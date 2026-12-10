@@ -47,6 +47,7 @@ def verify() -> None:
         span = np.prod(grid) * np.prod(dataset.chunks) * dataset.dtype.itemsize
         assert span == 384
         address = dataset.id.get_chunk_info(0).byte_offset
+        header_address = h5py.h5o.get_info(dataset.id).addr
         live = handle["implicit/live"][:]
         keep = handle["keep"][:]
         values = dataset[:]
@@ -58,8 +59,13 @@ def verify() -> None:
         edit("delete", source, "/implicit/extendible", deleted)
         with h5py.File(deleted, "r") as handle:
             assert "implicit/extendible" not in handle
-            assert handle.id.get_freespace() == free + span
+            assert handle.id.get_freespace() >= free + span
             free_sections = sections(handle)
+            assert sum(length for _, length in free_sections) == handle.id.get_freespace()
+            assert any(
+                start <= header_address < start + length
+                for start, length in free_sections
+            )
             assert any(
                 start <= address and address + span <= start + length
                 for start, length in free_sections
@@ -83,7 +89,11 @@ def verify() -> None:
             dataset = handle["implicit/extendible"]
             assert chunk_index_type(dataset) == 2
             assert dataset.shape == (3, 4)
-            assert handle.id.get_freespace() == free
+            assert handle.id.get_freespace() >= free
+            assert all(
+                not (start < address + span and address < start + length)
+                for start, length in sections(handle)
+            )
             np.testing.assert_array_equal(
                 dataset[:], values[:3, :4]
             )
@@ -97,7 +107,11 @@ def verify() -> None:
             dataset = handle["implicit/extendible"]
             assert chunk_index_type(dataset) == 2
             assert dataset.shape == (4, 6)
-            assert handle.id.get_freespace() == free
+            assert handle.id.get_freespace() >= free
+            assert all(
+                not (start < address + span and address < start + length)
+                for start, length in sections(handle)
+            )
             np.testing.assert_array_equal(dataset[:], expected_regrown)
 
         zero_grown = temporary / "zero-grown.h5"
@@ -106,7 +120,7 @@ def verify() -> None:
             dataset = handle["implicit/empty"]
             assert chunk_index_type(dataset) == 2
             assert dataset.shape == (2, 3)
-            assert handle.id.get_freespace() == free
+            assert handle.id.get_freespace() >= free
             np.testing.assert_array_equal(
                 dataset[:], np.full((2, 3), -4, dtype="<i4")
             )
@@ -120,7 +134,11 @@ def verify() -> None:
             dataset = handle["implicit/extendible"]
             assert chunk_index_type(dataset) == 2
             assert dataset.shape == (6, 9)
-            assert handle.id.get_freespace() == free
+            assert handle.id.get_freespace() >= free
+            assert all(
+                not (start < address + span and address < start + length)
+                for start, length in sections(handle)
+            )
             np.testing.assert_array_equal(dataset[:], expected_appended)
             handle.create_dataset("after", data=np.arange(96, dtype="<i4"))
         with h5py.File(appended, "r") as handle:

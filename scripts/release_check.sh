@@ -12,13 +12,13 @@ echo "==> Check formatting"
 moon fmt --check
 
 echo "==> Check"
-moon check
+moon check -j 2
 
 echo "==> Test (wasm)"
-moon test --target wasm --no-parallelize
+moon test --target wasm --no-parallelize -j 2
 
 echo "==> Test (native)"
-moon test --target native --no-parallelize
+moon test --target native --no-parallelize -j 2
 
 echo "==> Documentation"
 moon doc
@@ -227,6 +227,13 @@ if [ "${SKIP_H5PY:-0}" = "1" ]; then
   echo "==> Object deletion verification skipped (SKIP_H5PY=1)"
 else
   "$python" scripts/verify_object_delete.py "$deleted"
+fi
+
+echo "==> In-place metadata reclamation"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Metadata reclamation verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_metadata_reclaim.py
 fi
 
 echo "==> Existing-file resize and append"

@@ -84,6 +84,7 @@ priv struct V2BTreeReader {
   total_widths : Array[Int32]
   visited : Array[UInt64]
   records : Array[Bytes]
+  nodes : Array[(UInt64, Int32)]?
 }
 
 ///|
@@ -106,6 +107,9 @@ fn V2BTreeReader::node(
     raise InvalidField(self.label + " contains a node cycle")
   }
   self.visited.push(address)
+  if self.nodes is Some(nodes) {
+    nodes.push((address, self.node_size))
+  }
   let start = source_address_to_offset(address, self.base_address)
   let node = self.source.read_at(start, self.node_size)
   let reader = Reader::new(node)
@@ -199,6 +203,7 @@ fn read_source_v2_btree_records(
   base_address : UInt64,
   expected_types : Array[Int32],
   label : String,
+  nodes~ : Array[(UInt64, Int32)]? = None,
 ) -> V2BTreeContents raise Hdf5Error {
   let header_offset = source_address_to_offset(address, base_address)
   let header_content = 18 + offset_size + length_size
@@ -298,12 +303,44 @@ fn read_source_v2_btree_records(
     total_widths,
     visited: [],
     records: [],
+    nodes,
   }
   context.node(root_address, depth, root_count, total)
   guard context.records.length().to_uint64() == total else {
     raise InvalidField(label + " record count mismatch")
   }
   { node_type, record_size, records: context.records, }
+}
+
+///|
+/// Returns the header and node extents owned by a v2 B-tree.
+fn v2_btree_storage_sections(
+  source : &Hdf5Source,
+  address : UInt64,
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  expected_types : Array[Int32],
+  label : String,
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  let nodes : Array[(UInt64, Int32)] = []
+  let _contents = read_source_v2_btree_records(
+    source,
+    address,
+    offset_size,
+    length_size,
+    base_address,
+    expected_types,
+    label,
+    nodes=Some(nodes),
+  )
+  let result : Array[Hdf5FreeSection] = []
+  let header_content = 18 + offset_size + length_size + 4
+  result.push({ address, size: header_content.to_uint64(), section_type: 0, })
+  for node in nodes {
+    result.push({ address: node.0, size: node.1.to_uint64(), section_type: 0, })
+  }
+  result
 }
 
 ///|

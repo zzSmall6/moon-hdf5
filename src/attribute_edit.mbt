@@ -993,6 +993,11 @@ fn Hdf5File::write_rebuilt_object_messages(
   tracking : Bool,
   tail : @buffer.Buffer,
 ) -> Bytes raise Hdf5Error {
+  let release = self.rebuilt_message_release_sections(header, replaced_types)
+  let old_heap_refs : Array[UInt64] = []
+  self.object_global_heap_refs(header, old_heap_refs) catch {
+    _ => ()
+  }
   let offset_size = self.superblock.offset_size
   let length_size = self.superblock.length_size
   let header_offset = address_to_offset(address, self.superblock.base_address)
@@ -1096,7 +1101,9 @@ fn Hdf5File::write_rebuilt_object_messages(
       messages.length(),
     )
   }
-  self.finish_appended_image(output, tail)
+  self.commit_metadata_release(output, tail, release)
+  let edited = Hdf5File::parse(self.finish_appended_image(output, tail))
+  edited.release_unreferenced_object_heaps(old_heap_refs)
 }
 
 ///|

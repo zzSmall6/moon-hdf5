@@ -9,6 +9,7 @@ fn test_fractal_heap(
     bytes,
     source: None,
     header_address: 0UL,
+    header_size: 0,
     offset_size: 8,
     length_size: 8,
     base_address: 0UL,
@@ -33,6 +34,7 @@ fn test_fractal_heap(
     },
     huge_ids_direct: id_length - 1 >= 8,
     blocks: [],
+    indirect_blocks: [],
   }
 }
 
@@ -94,6 +96,7 @@ fn test_fractal_heap_with_checksums(
     bytes,
     source: None,
     header_address: 0UL,
+    header_size: 0,
     offset_size: 8,
     length_size: 8,
     base_address: 0UL,
@@ -114,6 +117,7 @@ fn test_fractal_heap_with_checksums(
     huge_id_size: 7,
     huge_ids_direct: false,
     blocks: [],
+    indirect_blocks: [],
   }
 }
 
@@ -238,6 +242,7 @@ fn test_filtered_fractal_heap(bytes : Bytes) -> FractalHeap {
     bytes,
     source: None,
     header_address: 0UL,
+    header_size: 0,
     offset_size: 8,
     length_size: 8,
     base_address: 0UL,
@@ -258,6 +263,7 @@ fn test_filtered_fractal_heap(bytes : Bytes) -> FractalHeap {
     huge_id_size: 7,
     huge_ids_direct: false,
     blocks: [],
+    indirect_blocks: [],
   }
 }
 
@@ -320,6 +326,7 @@ test "fractal heap decodes directly accessed filtered huge objects" {
     bytes: compressed,
     source: None,
     header_address: 0UL,
+    header_size: 0,
     offset_size: 8,
     length_size: 8,
     base_address: 0UL,
@@ -340,6 +347,7 @@ test "fractal heap decodes directly accessed filtered huge objects" {
     huge_id_size: 24,
     huge_ids_direct: true,
     blocks: [],
+    indirect_blocks: [],
   }
   let buffer = @buffer.Buffer::Buffer(size_hint=29)
   buffer.write_byte(b'\x10')

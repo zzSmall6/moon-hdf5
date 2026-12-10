@@ -24,16 +24,22 @@ fn decode_c_string(bytes : Bytes) -> String raise Hdf5Error {
 }
 
 ///|
-fn parse_attribute_data(
+priv struct ParsedAttributeFields {
+  name : String
+  datatype : Datatype
+  dataspace : Dataspace
+  value_data : Bytes
+}
+
+///|
+/// Decodes the structural fields of an attribute message and returns the raw
+/// value bytes. Shared message payloads are resolved when a context is given.
+fn parse_attribute_fields(
   data : Bytes,
   message_flags : Byte,
-  bytes : Bytes,
-  offset_size : Int32,
   length_size : Int32,
-  base_address : UInt64,
-  source~ : &Hdf5Source? = None,
   shared_messages~ : SharedMessageContext? = None,
-) -> Attribute raise Hdf5Error {
+) -> ParsedAttributeFields raise Hdf5Error {
   let mut payload = data
   if (message_flags.to_int() & shared_message_flag) != 0 {
     let context = match shared_messages {
@@ -98,31 +104,64 @@ fn parse_attribute_data(
   let datatype = parse_datatype_data(datatype_data)
   let dataspace = parse_dataspace_data(dataspace_data, length_size)
   let count = dataspace.element_count()
-  guard datatype.size >= 0 && count >= 0L else {
-    raise InvalidField("attribute value size is too large")
+  let value_size = if datatype.size > 0 && count > 0L {
+    guard count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
+      raise InvalidField("attribute value size is too large")
+    }
+    (count * datatype.size.to_int64()).to_int()
+  } else {
+    0
   }
-  guard datatype.size > 0 || count == 0L else {
-    raise InvalidField("attribute value size is too large")
-  }
-  guard datatype.size == 0 || count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
-    raise InvalidField("attribute value size is too large")
-  }
-  let value_data = reader.read_bytes(
-    (count * datatype.size.to_int64()).to_int(),
+  let value_data = reader.read_bytes(value_size)
+  { name: decode_c_string(name_bytes), datatype, dataspace, value_data, }
+}
+
+///|
+fn parse_attribute_data(
+  data : Bytes,
+  message_flags : Byte,
+  bytes : Bytes,
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  source~ : &Hdf5Source? = None,
+  shared_messages~ : SharedMessageContext? = None,
+) -> Attribute raise Hdf5Error {
+  let fields = parse_attribute_fields(
+    data,
+    message_flags,
+    length_size,
+    shared_messages~,
   )
+  let count = fields.dataspace.element_count()
+  guard fields.datatype.size >= 0 && count >= 0L else {
+    raise InvalidField("attribute value size is too large")
+  }
+  guard fields.datatype.size > 0 || count == 0L else {
+    raise InvalidField("attribute value size is too large")
+  }
+  guard fields.datatype.size == 0 ||
+    count <= 0x7FFFFFFFL / fields.datatype.size.to_int64() else {
+    raise InvalidField("attribute value size is too large")
+  }
   let values = Some(
     decode_values(
       bytes,
-      value_data,
+      fields.value_data,
       count,
-      datatype,
+      fields.datatype,
       offset_size,
       length_size,
       base_address,
       source~,
     ),
   )
-  { name: decode_c_string(name_bytes), dataspace, datatype, values, }
+  {
+    name: fields.name,
+    dataspace: fields.dataspace,
+    datatype: fields.datatype,
+    values,
+  }
 }
 
 ///|

@@ -202,26 +202,29 @@ test "implicit chunk indexes resize and regrow with sanitized fill values" {
   let original = Hdf5File::parse(
     @fs.read_file_to_bytes("testdata/implicit_space.h5"),
   )
-  let free = allocation_free_total(original)
+  let free = raw_allocation_free_total(original)
+  let metadata_free = metadata_allocation_free_total(original)
   let metadata = original.read_dataset_metadata("/implicit/extendible")
   assert_true(metadata.layout.chunk_index is Implicit)
   assert_eq(metadata.dataspace.maximum_dimensions, [8UL, 12UL])
   let shrunk = Hdf5File::parse(
     original.resize_dataset("/implicit/extendible", [3UL, 4UL]),
   )
-  assert_eq(allocation_free_total(shrunk), free)
+  assert_eq(raw_allocation_free_total(shrunk), free)
+  assert_true(metadata_allocation_free_total(shrunk) >= metadata_free)
   assert_eq(integer_values(shrunk.read_dataset("/implicit/extendible")), [
     0L, 1L, 2L, 3L, 6L, 7L, 8L, 9L, 12L, 13L, 14L, 15L,
   ])
   let regrown = Hdf5File::parse(
     shrunk.resize_dataset("/implicit/extendible", [4UL, 6UL]),
   )
-  assert_eq(allocation_free_total(regrown), free)
+  assert_eq(raw_allocation_free_total(regrown), free)
+  assert_true(metadata_allocation_free_total(regrown) >= metadata_free)
   assert_eq(integer_values(regrown.read_dataset("/implicit/extendible")), [
     0L, 1L, 2L, 3L, -4L, -4L, 6L, 7L, 8L, 9L, -4L, -4L, 12L, 13L, 14L, 15L, -4L,
     -4L, -4L, -4L, -4L, -4L, -4L, -4L,
   ])
-  assert_eq(allocation_free_total(regrown), free)
+  assert_eq(raw_allocation_free_total(regrown), free)
 }
 
 ///|

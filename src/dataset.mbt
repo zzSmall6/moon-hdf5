@@ -1101,7 +1101,11 @@ fn read_dataset_metadata(
 }
 
 ///|
-fn read_dataset_values(
+
+///|
+/// Materializes the unfiltered value bytes of a compact, contiguous or chunked
+/// dataset. External storage requires a resolver and is rejected here.
+fn read_dataset_payload(
   bytes : Bytes,
   header : ObjectHeader,
   metadata : DatasetMetadata,
@@ -1109,7 +1113,7 @@ fn read_dataset_values(
   length_size : Int32,
   base_address : UInt64,
   custom_filters~ : Array[&Hdf5CustomFilter] = [],
-) -> DatasetValues raise Hdf5Error {
+) -> Bytes raise Hdf5Error {
   let dataspace = metadata.dataspace
   let datatype = metadata.datatype
   let layout = metadata.layout
@@ -1129,7 +1133,7 @@ fn read_dataset_values(
     count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
     raise InvalidField("dataset byte size is too large")
   }
-  let payload = match layout.layout_class {
+  match layout.layout_class {
     0 => layout.compact_data
     1 => {
       let undefined = if offset_size == 8 {
@@ -1168,6 +1172,29 @@ fn read_dataset_values(
     }
     _ => raise UnsupportedFeature("unknown data layout class")
   }
+}
+
+///|
+fn read_dataset_values(
+  bytes : Bytes,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  custom_filters~ : Array[&Hdf5CustomFilter] = [],
+) -> DatasetValues raise Hdf5Error {
+  let payload = read_dataset_payload(
+    bytes,
+    header,
+    metadata,
+    offset_size,
+    length_size,
+    base_address,
+    custom_filters~,
+  )
+  let datatype = metadata.datatype
+  let count = metadata.dataspace.element_count()
   let values = decode_values(
     bytes, payload, count, datatype, offset_size, length_size, base_address,
   )

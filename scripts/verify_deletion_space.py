@@ -45,6 +45,7 @@ def verify() -> None:
                     with h5py.File(source, "r") as handle:
                         free = handle.id.get_freespace()
                         target = handle["target"]
+                        target_address = h5py.h5o.get_info(target.id).addr
                         if chunked:
                             regions = [(target.id.get_chunk_info(index).byte_offset - 512,
                                         target.id.get_chunk_info(index).size)
@@ -55,8 +56,11 @@ def verify() -> None:
                     with h5py.File(output, "r") as handle:
                         assert "target" not in handle and "alias" not in handle["edits"]
                         expected = free if references else free + sum(size for _, size in regions)
-                        assert handle.id.get_freespace() == expected
+                        assert handle.id.get_freespace() >= expected
                         free_regions = sections(handle)
+                        assert sum(size for _, size in free_regions) == handle.id.get_freespace()
+                        assert any(start <= target_address < start + length
+                                   for start, length in free_regions)
                         if not references:
                             assert all(any(start <= address and address + size <= start + length
                                            for start, length in free_regions) for address, size in regions)
@@ -74,9 +78,12 @@ def verify() -> None:
         with h5py.File(source, "r") as handle:
             free = handle.id.get_freespace()
             size = handle["target"].nbytes
+            target_address = h5py.h5o.get_info(handle["target"].id).addr
         edit("delete", source, "/target", output)
         with h5py.File(output, "r+") as handle:
-            assert handle.id.get_freespace() == free + size
+            assert handle.id.get_freespace() >= free + size
+            assert any(start <= target_address < start + length
+                       for start, length in sections(handle))
             handle.create_dataset("replacement", data=np.arange(512, dtype="<i4"))
         with h5py.File(output, "r") as handle:
             np.testing.assert_array_equal(handle["replacement"][:], np.arange(512))
@@ -98,8 +105,8 @@ def verify() -> None:
             edit("delete", current, dataset, output)
             expected += increment
             with h5py.File(output, "r") as handle:
-                assert handle.id.get_freespace() == expected
-                assert sum(size for _, size in sections(handle)) == expected
+                assert handle.id.get_freespace() >= expected
+                assert sum(size for _, size in sections(handle)) == handle.id.get_freespace()
             current = output
         with h5py.File(current, "r+") as handle:
             handle["edits"].create_dataset("new", data=np.arange(512, dtype="<i4"))

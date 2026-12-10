@@ -4,6 +4,7 @@ priv struct FractalHeapBlock {
   heap_offset : UInt64
   address : UInt64
   size : Int32
+  stored_size : UInt64
   data : Bytes
   checksum_offset : Int32
 }
@@ -24,6 +25,7 @@ priv struct FractalHeap {
   bytes : Bytes
   source : &Hdf5Source?
   header_address : UInt64
+  header_size : Int32
   offset_size : Int32
   length_size : Int32
   base_address : UInt64
@@ -44,6 +46,7 @@ priv struct FractalHeap {
   huge_id_size : Int32
   huge_ids_direct : Bool
   blocks : Array[FractalHeapBlock]
+  indirect_blocks : Array[(UInt64, Int32)]
 }
 
 ///|
@@ -170,7 +173,7 @@ fn parse_huge_btree_record(
     _ => stored_size
   }
   let id = match node_type {
-    1 | 2 => reader.read_uint_le(length_size)
+    1 | 2 | 3 | 4 => reader.read_uint_le(length_size)
     _ => 0UL
   }
   guard reader.remaining() == 0 else {
@@ -313,6 +316,7 @@ fn FractalHeap::add_direct_block(
     heap_offset,
     address,
     size: block_size.to_int(),
+    stored_size: raw_size,
     data,
     checksum_offset,
   })
@@ -394,6 +398,7 @@ fn FractalHeap::add_indirect_block(
     raise InvalidField("fractal heap indirect block size mismatch")
   }
   reader.skip(4)
+  self.indirect_blocks.push((address, content_size + 4))
   for index in 0..<direct_count {
     let block_size = self.block_size_at(index)
     let (address, stored_size, filter_mask) = direct_entries[index]
@@ -581,6 +586,7 @@ fn parse_source_fractal_heap(
     bytes,
     source: Some(source),
     header_address: address,
+    header_size: fixed_size + extra_size,
     offset_size,
     length_size,
     base_address,
@@ -601,6 +607,7 @@ fn parse_source_fractal_heap(
     huge_id_size,
     huge_ids_direct,
     blocks: [],
+    indirect_blocks: [],
   }
   let undefined = heap_undefined_address(offset_size)
   if root_address != undefined {
@@ -621,6 +628,84 @@ fn parse_source_fractal_heap(
     }
   }
   heap
+}
+
+///|
+/// Returns every metadata extent owned by a fractal heap, including its header,
+/// direct/indirect blocks, huge-object B-tree and supported huge object data.
+fn fractal_heap_storage_sections(
+  source : &Hdf5Source,
+  address : UInt64,
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  custom_filters~ : Array[&Hdf5CustomFilter] = [],
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  let heap = parse_source_fractal_heap(
+    source,
+    address,
+    offset_size,
+    length_size,
+    base_address,
+    custom_filters~,
+  )
+  let result : Array[Hdf5FreeSection] = [
+    { address, size: heap.header_size.to_uint64(), section_type: 0, },
+  ]
+  for block in heap.blocks {
+    result.push({
+      address: block.address,
+      size: block.stored_size,
+      section_type: 0,
+    })
+  }
+  for block in heap.indirect_blocks {
+    result.push({
+      address: block.0,
+      size: block.1.to_uint64(),
+      section_type: 0,
+    })
+  }
+  let undefined = heap_undefined_address(offset_size)
+  if heap.huge_btree_address != undefined {
+    let nodes : Array[(UInt64, Int32)] = []
+    let records = read_source_v2_btree_records(
+      source,
+      heap.huge_btree_address,
+      offset_size,
+      length_size,
+      base_address,
+      [1, 2, 3, 4],
+      "fractal heap huge object v2 B-tree",
+      nodes=Some(nodes),
+    )
+    result.push({
+      address: heap.huge_btree_address,
+      size: (18 + offset_size + length_size + 4).to_uint64(),
+      section_type: 0,
+    })
+    for node in nodes {
+      result.push({
+        address: node.0,
+        size: node.1.to_uint64(),
+        section_type: 0,
+      })
+    }
+    for raw in records.records {
+      let record = parse_huge_btree_record(
+        raw,
+        records.node_type,
+        offset_size,
+        length_size,
+      )
+      result.push({
+        address: record.address,
+        size: record.stored_size,
+        section_type: 0,
+      })
+    }
+  }
+  result
 }
 
 ///|

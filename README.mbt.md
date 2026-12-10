@@ -89,8 +89,11 @@ See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility
 
 This is a common-file subset, not a complete libhdf5 replacement. SWMR,
 parallel HDF5 and non-seekable output are outside the current implementation.
-In-place edits reuse or append storage but do not shrink files or collect
-abandoned metadata; call `compact()` when a fresh image is required. Compaction
+In-place edits reuse or append storage and return documented superseded
+metadata to a persistent metadata free-space manager; vlen/reference global
+heaps are released when no surviving object still references them. Files are
+not shrunk, group deletion retains descendant raw payloads, and resize retains
+old index pages, so call `compact()` when a fresh image is required. Compaction
 requires the supported value/filter/reference subset. `compact_to` supports
 bytes- or source-backed inputs and a caller-provided sink; `compact()` remains
 the in-memory convenience form.
@@ -112,7 +115,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-632 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+639 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

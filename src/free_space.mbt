@@ -31,6 +31,9 @@ pub(all) struct Hdf5FileSpaceInfo {
 pub extend Hdf5FileSpaceInfo with @debug.Debug::{to_repr}
 
 ///|
+let metadata_space_manager_slot : Int32 = 0
+
+///|
 let raw_space_manager_slot : Int32 = 2
 
 ///|
@@ -54,6 +57,15 @@ fn space_manager_address(
   } else {
     Some(address)
   }
+}
+
+///|
+/// Returns the persisted file-space manager used for reusable metadata.
+fn metadata_space_manager_address(
+  info : Hdf5FileSpaceInfo,
+  offset_size : Int32,
+) -> UInt64? {
+  space_manager_address(info, metadata_space_manager_slot, offset_size)
 }
 
 ///|
@@ -88,9 +100,12 @@ fn supports_persisted_raw_space(info : Hdf5FileSpaceInfo) -> Bool {
 fn can_create_space_manager(info : Hdf5FileSpaceInfo, slot : Int32) -> Bool {
   guard info.persistent else { return false }
   match info.strategy {
-    FsmAggregate => slot == raw_space_manager_slot
+    FsmAggregate =>
+      slot == metadata_space_manager_slot || slot == raw_space_manager_slot
     Paged =>
-      slot == raw_space_manager_slot || slot == paged_large_space_manager_slot
+      slot == metadata_space_manager_slot ||
+      slot == raw_space_manager_slot ||
+      slot == paged_large_space_manager_slot
     _ => false
   }
 }
