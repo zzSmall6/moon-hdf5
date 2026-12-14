@@ -69,6 +69,53 @@ fn space_allocate_class(
 }
 
 ///|
+fn space_allocate_exact(
+  sections : Array[Hdf5FreeSection],
+  address : UInt64,
+  size : UInt64,
+  section_type : Int32,
+) -> Array[Hdf5FreeSection]? raise Hdf5Error {
+  guard size > 0UL && address <= 0xFFFFFFFFFFFFFFFFUL - size else {
+    raise InvalidArgument("exact metadata allocation range is invalid")
+  }
+  let end = address + size
+  for index in 0..<sections.length() {
+    let section = sections[index]
+    guard section.size > 0UL &&
+      section.address <= 0xFFFFFFFFFFFFFFFFUL - section.size &&
+      section.section_type == section_type else {
+      continue
+    }
+    let section_end = section.address + section.size
+    if address >= section.address && end <= section_end {
+      let remaining : Array[Hdf5FreeSection] = []
+      for position in 0..<sections.length() {
+        if position != index {
+          remaining.push(sections[position])
+        } else {
+          if address > section.address {
+            remaining.push({
+              address: section.address,
+              size: address - section.address,
+              section_type,
+            })
+          }
+          if end < section_end {
+            remaining.push({
+              address: end,
+              size: section_end - end,
+              section_type,
+            })
+          }
+        }
+      }
+      return Some(remaining)
+    }
+  }
+  None
+}
+
+///|
 fn space_can_merge(
   previous : Hdf5FreeSection,
   section : Hdf5FreeSection,
@@ -838,6 +885,123 @@ fn RawSpaceState::release_metadata(
   } else {
     self.add_metadata_small_section(address, size)
   }
+}
+
+///|
+fn RawSpaceState::allocate_metadata(
+  self : RawSpaceState,
+  size : UInt64,
+  alignment : UInt64,
+) -> UInt64? raise Hdf5Error {
+  guard size > 0UL && alignment > 0UL && (alignment & (alignment - 1UL)) == 0UL else {
+    raise InvalidArgument(
+      "metadata allocation requires positive size and power-of-two alignment",
+    )
+  }
+  let metadata_type = space_manager_section_type(
+    self.info,
+    metadata_space_manager_slot,
+  )
+  if self.page_size == 0UL {
+    match
+      space_allocate_class(
+        self.metadata_sections,
+        size,
+        alignment,
+        metadata_type,
+      ) {
+      Some((address, remaining)) => {
+        self.metadata_sections = remaining
+        self.metadata_changed = true
+        Some(address)
+      }
+      None => None
+    }
+  } else if size >= self.page_size {
+    let large_alignment = if alignment > self.page_size {
+      alignment
+    } else {
+      self.page_size
+    }
+    match space_allocate_class(self.large_sections, size, large_alignment, 2) {
+      Some((address, remaining)) => {
+        self.large_sections = remaining
+        self.large_changed = true
+        Some(address)
+      }
+      None => None
+    }
+  } else {
+    match space_allocate_class(self.metadata_sections, size, alignment, 1) {
+      Some((address, remaining)) => {
+        self.metadata_sections = remaining
+        self.metadata_changed = true
+        Some(address)
+      }
+      None =>
+        if alignment > self.page_size {
+          match space_allocate_class(self.large_sections, size, alignment, 2) {
+            Some((address, remaining)) => {
+              self.large_sections = remaining
+              self.large_changed = true
+              Some(address)
+            }
+            None => None
+          }
+        } else {
+          match
+            space_allocate_class(
+              self.large_sections,
+              self.page_size,
+              self.page_size,
+              2,
+            ) {
+            Some((page, remaining)) => {
+              self.large_sections = remaining
+              self.large_changed = true
+              self.add_metadata_small_section(
+                page + size,
+                self.page_size - size,
+              )
+              Some(page)
+            }
+            None => None
+          }
+        }
+    }
+  }
+}
+
+///|
+fn RawSpaceState::allocate_metadata_at(
+  self : RawSpaceState,
+  address : UInt64,
+  size : UInt64,
+) -> Bool raise Hdf5Error {
+  let metadata_type = space_manager_section_type(
+    self.info,
+    metadata_space_manager_slot,
+  )
+  match
+    space_allocate_exact(self.metadata_sections, address, size, metadata_type) {
+    Some(remaining) => {
+      self.metadata_sections = remaining
+      self.metadata_changed = true
+      return true
+    }
+    None => ()
+  }
+  if self.page_size > 0UL {
+    match space_allocate_exact(self.large_sections, address, size, 2) {
+      Some(remaining) => {
+        self.large_sections = remaining
+        self.large_changed = true
+        return true
+      }
+      None => ()
+    }
+  }
+  false
 }
 
 ///|

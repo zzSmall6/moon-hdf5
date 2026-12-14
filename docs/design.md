@@ -12,7 +12,7 @@ while sharing one datatype/value model between reader and writer.
 | Metadata | Dataspaces, datatypes, layouts, filters, fills and shared messages |
 | Values | Numeric/structured decoding, selections, references and chunk iteration |
 | Sources | In-memory bytes, bounded random-access reads and external-file registries |
-| Writer/editor | Validation, address planning, complete-file encoding, append-based metadata edits and contiguous raw-space reuse |
+| Writer/editor | Validation, address planning, complete-file encoding, transactional metadata reuse/append and contiguous raw-space reuse |
 
 ## Reader
 
@@ -272,17 +272,24 @@ appends v2 headers and attaches through the same link-rebuild path.
 `delete_object` removes every hard link to the target and rejects the root;
 soft and external links remain unresolved.
 
-Metadata edits append replacement headers, heaps and indexes, then return
-superseded storage to the persistent metadata free-space manager. Object-header
-rebuilds release old continuation chunks and replaced dense link/attribute
-heaps and v2 B-trees; symbol-table conversion releases its local heap, group
-B-tree and symbol nodes. When object deletion makes a subtree unreachable, its
-object headers, continuations, dense storage, symbol tables, chunk indexes and
-virtual heaps are collected after the final hard link is removed. Global heap
-collections referenced only by removed objects or attributes release their
-GCOL payloads; a collection retained by any surviving object, attribute or
-fill value is preserved. Metadata releases use the persistent metadata manager
-slot and are ignored when no supported persisted file-space strategy exists.
+Metadata edits are transactional. An object rebuild collects the continuation
+chunks and dense link/attribute heap and name/order indexes it will replace,
+releases those extents into a transaction-local metadata allocation state, and
+lays out replacement components before committing the free-space manager.
+Dense components prefer their previous addresses and are placed independently;
+continuations and other metadata use best fit across released extents, with
+append as the fallback when no extent fits. Up to seven zero-filled alignment
+bytes between a structure's header and direct block are merged into a component
+so the complete structure can be reused. Object-header rebuilds release old
+continuation chunks and replaced dense heaps and v2 B-trees; symbol-table
+conversion releases its local heap, group B-tree and symbol nodes. When object
+deletion makes a subtree unreachable, its object headers, continuations, dense
+storage, symbol tables, chunk indexes and virtual heaps are collected after the
+final hard link is removed. Global heap collections referenced only by removed
+objects or attributes release their GCOL payloads; a collection retained by any
+surviving object, attribute or fill value is preserved. Metadata releases use
+the persistent metadata manager slot and are ignored when no supported persisted
+file-space strategy exists.
 The file is never shrunk. Contiguous allocation can reuse an existing
 persistent aggregate or paged raw manager; `relocate_dataset_storage` also
 returns the old payload region. Non-paged allocation uses aligned best fit,
@@ -326,10 +333,11 @@ when no section fits. Replaced storage and shrink tails are held separately
 until every chunk and index update succeeds, so later writes cannot overwrite
 input bytes still needed by the patch. The final image then coalesces releases,
 applies the manager threshold and writes the manager once. Attribute and link
-rebuilds return replaced continuation chunks and dense metadata to the metadata
-manager after the new messages are laid out. Global heap collections referenced
-by the edited object before the rebuild are released only when no object,
-attribute or fill value in the resulting image still references them.
+rebuilds use a metadata transaction: replacements reuse released continuation
+and dense-storage extents when they fit, then return the remainder to the
+metadata manager after the new messages are laid out. Global heap collections
+referenced by the edited object before the rebuild are released only when no
+object, attribute or fill value in the resulting image still references them.
 Chunk-index pages rebuilt by resize retain their existing append path.
 
 Dataset deletion prepares a conservative raw-payload release plan before

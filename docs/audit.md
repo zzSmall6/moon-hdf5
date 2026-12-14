@@ -15,8 +15,10 @@ continued writes.
 - Chunk patches allocate before releasing replaced payloads and compressed
   tails. Dataset deletion removes hard aliases before committing conservative
   fixed-width payload reclamation. Reachable references, vlen data and uncertain
-  traversal disable reclamation; in-place edits leave metadata and old heaps
-  allocated. Explicit whole-file compaction rebuilds only reachable objects.
+  traversal disable raw-payload reclamation. Metadata rebuilds reuse released
+  continuations and dense heap/index extents in the same edit transaction,
+  append only when no extent fits, and return unshared global heaps. Explicit
+  whole-file compaction rebuilds only reachable objects.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
@@ -46,7 +48,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 639 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 642 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -466,6 +468,17 @@ manager slot 0; non-paged files coalesce class-local sections, while paged files
 keep sub-page releases in the metadata/DRAW path and promote complete pages to
 the generic large manager. The image itself is never shortened.
 
+Rebuilds now reuse released metadata in the same transaction instead of
+unconditionally appending. Continuations and dense link/attribute heap,
+name-index and order-index components are placed independently; each prefers
+its previous address, then a best-fit released extent, and appends only when
+neither fits. Up to seven zero-filled alignment bytes are merged into a
+component span, and fractal heap accounting includes the header checksum so the
+whole heap can be recovered and reused. Non-paged files use metadata-manager
+sections; paged files use DRAW/small sections or the large manager, carving a
+page when a small component only fits that way. Manager changes commit once per
+edit, and the image is never shortened.
+
 `delete_object` removes every hard alias, then compares reachable object
 addresses before and after the edit. Every newly unreachable subtree object
 contributes its headers, continuations, dense metadata, symbol table, chunk
@@ -476,10 +489,12 @@ raw-payload rules are unchanged: a deleted dataset can release its eligible
 fixed-width payload, but deleting a group does not release descendant dataset
 payloads.
 
-Seven regressions extend the suite from 632 to 639 tests per target. They cover
-dense link and dense attribute replacement, deleted fixed-array/extensible-
-array/v2 chunk indexes, v1 chunk B-tree extent enumeration, group subtree
-reclamation, variable-length fill reachability and vlen attribute deletion.
+The earlier seven regressions plus three in-place reuse checks extend the suite
+from 632 to 642 tests per target. They cover dense link and dense attribute
+replacement, repeated compact and paged in-place reuse, deleted
+fixed-array/extensible-array/v2 chunk indexes, v1 chunk B-tree extent
+enumeration, group subtree reclamation, variable-length fill reachability and
+vlen attribute deletion.
 `verify_metadata_reclaim.py` independently creates persistent HDF5 1.14.6 files
 with a dense group and a v1 chunk index, deletes them through MoonBit, verifies
 the former object/header and chunk addresses are covered by

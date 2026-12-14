@@ -123,7 +123,8 @@ def verify() -> None:
                     [(chunk_address, chunk_size)]
                     + [item for item in free_sections(handle, 1)]
                 )
-                assert handle.id.get_freespace() == before + chunk_size
+                current_free = handle.id.get_freespace()
+                assert chunk_size <= current_free <= before + chunk_size
                 data.resize((4, 4))
                 np.testing.assert_array_equal(
                     data[:], np.full((4, 4), -1, dtype="<i4")
@@ -159,7 +160,8 @@ def verify() -> None:
                 data = handle["data"]
                 assert data.id.get_chunk_info(0).byte_offset - userblock != chunk_address
                 assert free_sections(handle, 3) == [(chunk_address, chunk_size)]
-                assert handle.id.get_freespace() == before + chunk_size
+                current_free = handle.id.get_freespace()
+                assert chunk_size <= current_free <= before + chunk_size
                 np.testing.assert_array_equal(
                     data[:], np.arange(16, dtype="<i4").reshape(4, 4)
                 )
@@ -181,7 +183,8 @@ def verify() -> None:
                 keep = handle["keep"]
                 assert keep.id.get_offset() - userblock != keep_address
                 assert free_sections(handle, 3) == [(keep_address, keep_size)]
-                assert handle.id.get_freespace() == before + keep_size
+                current_free = handle.id.get_freespace()
+                assert keep_size <= current_free <= before + keep_size
                 np.testing.assert_array_equal(keep[:], np.arange(8))
                 handle.create_dataset("continued", data=np.arange(24, dtype="<i4"))
             with h5py.File(contiguous_relocated, "r") as handle:

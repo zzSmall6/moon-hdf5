@@ -59,6 +59,224 @@ fn metadata_add_regions(
 }
 
 ///|
+fn Hdf5File::metadata_padding_is_zero(
+  self : Hdf5File,
+  address : UInt64,
+  size : UInt64,
+) -> Bool raise Hdf5Error {
+  let offset = address_to_offset(address, self.superblock.base_address)
+  let count = size.to_int()
+  guard offset >= 0 && count >= 0 && offset + count <= self.bytes.length() else {
+    return false
+  }
+  for index in 0..<count {
+    if self.bytes.unsafe_get(offset + index) != b'\x00' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Merges metadata extents across short zero-filled alignment gaps. Writer
+/// layouts may reserve up to seven padding bytes between the header and direct
+/// block of one metadata structure; reclaiming only the named extents would
+/// leave that structure permanently too small to reuse as a unit.
+fn Hdf5File::metadata_merge_alignment_padding(
+  self : Hdf5File,
+  sections : Array[Hdf5FreeSection],
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  if sections.length() < 2 || self.source is Some(_) {
+    return sections
+  }
+  let sorted = sections.copy()
+  sorted.sort_by(fn(left, right) { left.address.compare(right.address) })
+  let result : Array[Hdf5FreeSection] = []
+  for section in sorted {
+    guard section.size > 0UL &&
+      section.address <= 0xFFFFFFFFFFFFFFFFUL - section.size else {
+      raise InvalidField("invalid metadata alignment extent")
+    }
+    if result.length() > 0 {
+      let previous = result[result.length() - 1]
+      let end = previous.address + previous.size
+      guard section.address >= end else {
+        raise InvalidField("metadata alignment extents overlap")
+      }
+      let gap = section.address - end
+      if gap == 0UL || (gap < 8UL && self.metadata_padding_is_zero(end, gap)) {
+        result[result.length() - 1] = {
+          address: previous.address,
+          size: section.address + section.size - previous.address,
+          section_type: 0,
+        }
+        continue
+      }
+    }
+    result.push({ ..section, section_type: 0, })
+  }
+  result
+}
+
+///|
+fn Hdf5File::metadata_component_span(
+  self : Hdf5File,
+  sections : Array[Hdf5FreeSection],
+) -> Hdf5FreeSection? raise Hdf5Error {
+  if sections.is_empty() {
+    return None
+  }
+  let sorted = sections.copy()
+  sorted.sort_by(fn(left, right) { left.address.compare(right.address) })
+  let start = sorted[0].address
+  let mut end = start + sorted[0].size
+  for index in 1..<sorted.length() {
+    let section = sorted[index]
+    guard section.address >= end else {
+      raise InvalidField("metadata component extents overlap")
+    }
+    let gap = section.address - end
+    if gap > 0UL && !(gap < 8UL && self.metadata_padding_is_zero(end, gap)) {
+      return None
+    }
+    end = section.address + section.size
+  }
+  Some({ address: start, size: end - start, section_type: 0, })
+}
+
+///|
+fn Hdf5File::dense_link_component_spans(
+  self : Hdf5File,
+  header : ObjectHeader,
+) -> (Hdf5FreeSection?, Hdf5FreeSection?, Hdf5FreeSection?) raise Hdf5Error {
+  let offset_size = self.superblock.offset_size
+  let length_size = self.superblock.length_size
+  let undefined = heap_undefined_address(offset_size)
+  let (_tracking, heap_address, name_index, order_index) = editable_link_storage(
+    header, offset_size,
+  )
+  if heap_address == undefined {
+    return (None, None, None)
+  }
+  let heap = self.metadata_component_span(
+    fractal_heap_storage_sections(
+      self.metadata_source(),
+      heap_address,
+      offset_size,
+      length_size,
+      self.superblock.base_address,
+      custom_filters=self.custom_filters,
+    ),
+  )
+  let name = if name_index == undefined {
+    None
+  } else {
+    self.metadata_component_span(
+      v2_btree_storage_sections(
+        self.metadata_source(),
+        name_index,
+        offset_size,
+        length_size,
+        self.superblock.base_address,
+        [5],
+        "link name index",
+      ),
+    )
+  }
+  let order = if order_index == undefined {
+    None
+  } else {
+    self.metadata_component_span(
+      v2_btree_storage_sections(
+        self.metadata_source(),
+        order_index,
+        offset_size,
+        length_size,
+        self.superblock.base_address,
+        [6],
+        "link order index",
+      ),
+    )
+  }
+  (heap, name, order)
+}
+
+///|
+fn Hdf5File::dense_attribute_component_spans(
+  self : Hdf5File,
+  header : ObjectHeader,
+) -> (Hdf5FreeSection?, Hdf5FreeSection?, Hdf5FreeSection?) raise Hdf5Error {
+  let offset_size = self.superblock.offset_size
+  let length_size = self.superblock.length_size
+  let undefined = heap_undefined_address(offset_size)
+  for message in header.find(msg_attribute_info) {
+    let reader = Reader::new(message.data)
+    guard reader.read_u8() == b'\x00' else {
+      raise UnsupportedFeature("unsupported attribute info message version")
+    }
+    let flags = reader.read_u8().to_int()
+    guard (flags & 0xFC) == 0 && (flags & 3) != 2 else {
+      raise InvalidField("invalid attribute info flags")
+    }
+    if (flags & 1) != 0 {
+      reader.skip(2)
+    }
+    let heap_address = reader.read_uint_le(offset_size)
+    let name_index = reader.read_uint_le(offset_size)
+    let order_index = if (flags & 2) != 0 {
+      reader.read_uint_le(offset_size)
+    } else {
+      undefined
+    }
+    if heap_address == undefined {
+      continue
+    }
+    let heap = self.metadata_component_span(
+      fractal_heap_storage_sections(
+        self.metadata_source(),
+        heap_address,
+        offset_size,
+        length_size,
+        self.superblock.base_address,
+        custom_filters=self.custom_filters,
+      ),
+    )
+    let name = if name_index == undefined {
+      None
+    } else {
+      self.metadata_component_span(
+        v2_btree_storage_sections(
+          self.metadata_source(),
+          name_index,
+          offset_size,
+          length_size,
+          self.superblock.base_address,
+          [8],
+          "attribute name index",
+        ),
+      )
+    }
+    let order = if order_index == undefined {
+      None
+    } else {
+      self.metadata_component_span(
+        v2_btree_storage_sections(
+          self.metadata_source(),
+          order_index,
+          offset_size,
+          length_size,
+          self.superblock.base_address,
+          [9],
+          "attribute order index",
+        ),
+      )
+    }
+    return (heap, name, order)
+  }
+  (None, None, None)
+}
+
+///|
 fn Hdf5File::object_header_storage_sections(
   self : Hdf5File,
   address : UInt64,
@@ -994,11 +1212,21 @@ fn Hdf5File::rebuilt_message_release_sections(
     metadata_add_region(result, address, size)
   }
   if replaced_types.contains(msg_link_info) || replaced_types.contains(msg_link) {
-    metadata_add_regions(result, self.dense_link_storage_sections(header))
+    metadata_add_regions(
+      result,
+      self.metadata_merge_alignment_padding(
+        self.dense_link_storage_sections(header),
+      ),
+    )
   }
   if replaced_types.contains(msg_attribute_info) ||
     replaced_types.contains(msg_attribute) {
-    metadata_add_regions(result, self.dense_attribute_storage_sections(header))
+    metadata_add_regions(
+      result,
+      self.metadata_merge_alignment_padding(
+        self.dense_attribute_storage_sections(header),
+      ),
+    )
   }
   if replaced_types.contains(msg_symbol_table) {
     metadata_add_regions(result, self.symbol_table_storage_sections(header))

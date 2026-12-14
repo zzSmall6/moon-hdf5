@@ -376,6 +376,8 @@ fn encode_editable_dense_links(
   length_size : Int32,
   metadata_filters~ : Array[Filter] = [],
   encoded_filters~ : Bytes = b"",
+  name_index_address~ : UInt64? = None,
+  order_index_address~ : UInt64? = None,
 ) -> (Bytes, Bytes, Bytes) raise Hdf5Error {
   guard writer_dense_entries_fit(entries, kind=WritableDenseLinks) else {
     raise InvalidField("dense link metadata is not available")
@@ -392,7 +394,10 @@ fn encode_editable_dense_links(
     metadata_filters~,
     encoded_filters~,
   )
-  let index_address = heap_address + heap_bytes.length().to_uint64()
+  let index_address = match name_index_address {
+    Some(address) => address
+    None => heap_address + heap_bytes.length().to_uint64()
+  }
   let records : Array[Bytes] = []
   for index in 0..<entries.length() {
     let record = @buffer.Buffer::Buffer(size_hint=11)
@@ -435,7 +440,10 @@ fn encode_editable_dense_links(
     offset_size~,
     length_size~,
   )
-  let order_index_address = index_address + index_bytes.length().to_uint64()
+  let order_index_address = match order_index_address {
+    Some(address) => address
+    None => index_address + index_bytes.length().to_uint64()
+  }
   let order_bytes = encode_writer_metadata_btree(
     6,
     writer_dense_btree_node_size,
@@ -475,6 +483,18 @@ fn Hdf5File::write_rebuilt_links(
   guard !tracking || max_creation_order < 0xFFFFFFFFFFFFFFFFUL else {
     raise UnsupportedFeature("group link creation order is exhausted")
   }
+  let (preferred_heap, preferred_name, preferred_order) = self.dense_link_component_spans(
+    header,
+  )
+  let replaced_types = if symbol_table {
+    [
+      _msg_nil, msg_object_continuation, msg_symbol_table, msg_link_info, msg_link,
+    ]
+  } else {
+    [_msg_nil, msg_object_continuation, msg_link_info, msg_link]
+  }
+  let release = self.rebuilt_message_release_sections(header, replaced_types)
+  let edit = self.begin_metadata_edit(release, self.bytes.to_fixedarray(), tail)
   let new_messages : Array[RebuiltObjectMessage] = []
   if header.first(0x0A) is None {
     new_messages.push({
@@ -496,15 +516,59 @@ fn Hdf5File::write_rebuilt_links(
         shared_id: None,
       })
     }
-    let heap_offset = next_aligned_tail_start(
+    let provisional_offset = next_aligned_tail_start(
       self.bytes.length(),
       tail.length(),
       "append dense link metadata",
     )
-    let heap_address = file_offset_to_stored_address(
-      heap_offset,
+    let provisional_address = file_offset_to_stored_address(
+      provisional_offset,
       self.superblock.base_address,
     )
+    let (sized_heap, sized_index, sized_order) = encode_editable_dense_links(
+      entries,
+      provisional_address,
+      offset_size,
+      length_size,
+      metadata_filters=metadata_filters.filters,
+      encoded_filters=metadata_filters.encoded,
+    )
+    let heap_size = sized_heap.length().to_uint64()
+    let index_size = sized_index.length().to_uint64()
+    let order_size = sized_order.length().to_uint64()
+    let heap_reuse = edit.reuse_preferred(preferred_heap, heap_size, 8UL)
+    let index_reuse = edit.reuse_preferred(preferred_name, index_size, 1UL)
+    let order_reuse = edit.reuse_preferred(preferred_order, order_size, 1UL)
+    let mut planned_tail = tail.length()
+    let heap_address = match heap_reuse {
+      Some(address) => address
+      None => {
+        let (address, next) = plan_metadata_append(
+          self, planned_tail, heap_size, "append dense link heap",
+        )
+        planned_tail = next
+        address
+      }
+    }
+    let index_address = match index_reuse {
+      Some(address) => address
+      None => {
+        let (address, next) = plan_metadata_append(
+          self, planned_tail, index_size, "append dense link name index",
+        )
+        planned_tail = next
+        address
+      }
+    }
+    let order_address = match order_reuse {
+      Some(address) => address
+      None => {
+        let (address, _next) = plan_metadata_append(
+          self, planned_tail, order_size, "append dense link order index",
+        )
+        address
+      }
+    }
     let (heap_bytes, index_bytes, order_bytes) = encode_editable_dense_links(
       entries,
       heap_address,
@@ -512,19 +576,33 @@ fn Hdf5File::write_rebuilt_links(
       length_size,
       metadata_filters=metadata_filters.filters,
       encoded_filters=metadata_filters.encoded,
+      name_index_address=Some(index_address),
+      order_index_address=Some(order_address),
     )
-    let start = append_contiguous_dense_metadata(
-      tail,
-      self.bytes.length(),
-      heap_bytes,
-      index_bytes,
-      order_bytes,
-    )
-    guard start == heap_offset else {
-      raise InvalidField("dense link metadata address changed")
+    guard heap_bytes.length() == sized_heap.length() &&
+      index_bytes.length() == sized_index.length() &&
+      order_bytes.length() == sized_order.length() else {
+      raise InvalidField("dense link metadata size changed after placement")
     }
-    let index_address = heap_address + heap_bytes.length().to_uint64()
-    let order_address = index_address + index_bytes.length().to_uint64()
+    match heap_reuse {
+      Some(address) => edit.patch(self, address, heap_bytes)
+      None =>
+        edit.append_planned(self, heap_address, heap_bytes, "dense link heap")
+    }
+    match index_reuse {
+      Some(address) => edit.patch(self, address, index_bytes)
+      None =>
+        edit.append_planned(
+          self, index_address, index_bytes, "dense link name index",
+        )
+    }
+    match order_reuse {
+      Some(address) => edit.patch(self, address, order_bytes)
+      None =>
+        edit.append_planned(
+          self, order_address, order_bytes, "dense link order index",
+        )
+    }
     new_messages.push({
       msg_type: msg_link_info,
       flags: b'\x00',
@@ -556,19 +634,8 @@ fn Hdf5File::write_rebuilt_links(
       })
     }
   }
-  self.write_rebuilt_object_messages(
-    address,
-    header,
-    if symbol_table {
-      [
-        _msg_nil, msg_object_continuation, msg_symbol_table, msg_link_info, msg_link,
-      ]
-    } else {
-      [_msg_nil, msg_object_continuation, msg_link_info, msg_link]
-    },
-    new_messages,
-    tracking,
-    tail,
+  self.write_rebuilt_object_messages_in_edit(
+    address, header, replaced_types, new_messages, tracking, edit,
   )
 }
 

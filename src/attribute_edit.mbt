@@ -587,6 +587,8 @@ fn encode_editable_dense_storage(
   length_size : Int32,
   metadata_filters~ : Array[Filter] = [],
   encoded_filters~ : Bytes = b"",
+  name_index_address~ : UInt64? = None,
+  order_index_address~ : UInt64? = None,
 ) -> (Bytes, Bytes, Bytes) raise Hdf5Error {
   guard writer_dense_entries_fit(entries, kind=WritableDenseAttributes) else {
     raise InvalidField("dense attribute metadata is not available")
@@ -607,7 +609,10 @@ fn encode_editable_dense_storage(
     metadata_filters~,
     encoded_filters~,
   )
-  let index_address = heap_address + heap_bytes.length().to_uint64()
+  let index_address = match name_index_address {
+    Some(address) => address
+    None => heap_address + heap_bytes.length().to_uint64()
+  }
   let records : Array[Bytes] = []
   for index in 0..<entries.length() {
     let record = @buffer.Buffer::Buffer(size_hint=record_size)
@@ -659,7 +664,10 @@ fn encode_editable_dense_storage(
     offset_size~,
     length_size~,
   )
-  let order_index_address = index_address + index_bytes.length().to_uint64()
+  let order_index_address = match order_index_address {
+    Some(address) => address
+    None => index_address + index_bytes.length().to_uint64()
+  }
   let order_bytes = encode_writer_metadata_btree(
     9,
     writer_dense_btree_node_size,
@@ -910,22 +918,6 @@ fn rewrite_initial_object_header(
 }
 
 ///|
-fn append_contiguous_dense_metadata(
-  tail : @buffer.Buffer,
-  file_length : Int32,
-  heap_bytes : Bytes,
-  index_bytes : Bytes,
-  order_bytes : Bytes,
-) -> UInt64 raise Hdf5Error {
-  let start = append_aligned_bytes_to_tail(
-    tail, file_length, heap_bytes, "append dense attribute metadata",
-  )
-  tail.write_bytes(index_bytes.get_view().unwrap())
-  tail.write_bytes(order_bytes.get_view().unwrap())
-  start
-}
-
-///|
 /// One logical object-header message used while rebuilding an object header.
 priv struct RebuiltObjectMessage {
   msg_type : Int32
@@ -994,6 +986,24 @@ fn Hdf5File::write_rebuilt_object_messages(
   tail : @buffer.Buffer,
 ) -> Bytes raise Hdf5Error {
   let release = self.rebuilt_message_release_sections(header, replaced_types)
+  let edit = self.begin_metadata_edit(release, self.bytes.to_fixedarray(), tail)
+  self.write_rebuilt_object_messages_in_edit(
+    address, header, replaced_types, new_messages, tracking, edit,
+  )
+}
+
+///|
+/// Replaces selected messages using an existing metadata transaction so dense
+/// storage and the continuation chunk can consume the same released extents.
+fn Hdf5File::write_rebuilt_object_messages_in_edit(
+  self : Hdf5File,
+  address : UInt64,
+  header : ObjectHeader,
+  replaced_types : Array[Int32],
+  new_messages : Array[RebuiltObjectMessage],
+  tracking : Bool,
+  edit : MetadataEdit,
+) -> Bytes raise Hdf5Error {
   let old_heap_refs : Array[UInt64] = []
   self.object_global_heap_refs(header, old_heap_refs) catch {
     _ => ()
@@ -1042,11 +1052,6 @@ fn Hdf5File::write_rebuilt_object_messages(
     message_bytes = message_bytes + bytes.length()
     encoded.push(bytes)
   }
-  let chunk_offset = next_aligned_tail_start(
-    self.bytes.length(),
-    tail.length(),
-    "append object header continuation",
-  )
   let chunk = @buffer.Buffer::Buffer(
     size_hint=message_bytes + (if output_version == 1 { 0 } else { 8 }),
   )
@@ -1065,23 +1070,12 @@ fn Hdf5File::write_rebuilt_object_messages(
   guard editable_uint_fits_width(chunk_bytes.length().to_uint64(), length_size) else {
     raise UnsupportedFeature("object header continuation is too large")
   }
-  let start = append_aligned_bytes_to_tail(
-    tail,
-    self.bytes.length(),
-    chunk_bytes,
-    "append object header continuation",
+  let continuation_address = edit.place(
+    self, chunk_bytes, "append object header continuation",
   )
-  guard start == chunk_offset else {
-    raise InvalidField("object header continuation address changed")
-  }
-  let continuation_address = file_offset_to_stored_address(
-    start,
-    self.superblock.base_address,
-  )
-  let output = self.bytes.to_fixedarray()
   if upgrade {
     write_upgraded_v2_object_header(
-      output,
+      edit.output,
       plan,
       offset_size,
       length_size,
@@ -1091,7 +1085,7 @@ fn Hdf5File::write_rebuilt_object_messages(
     )
   } else {
     rewrite_initial_object_header(
-      output,
+      edit.output,
       plan,
       offset_size,
       length_size,
@@ -1101,8 +1095,7 @@ fn Hdf5File::write_rebuilt_object_messages(
       messages.length(),
     )
   }
-  self.commit_metadata_release(output, tail, release)
-  let edited = Hdf5File::parse(self.finish_appended_image(output, tail))
+  let edited = Hdf5File::parse(self.finish_metadata_edit(edit))
   edited.release_unreferenced_object_heaps(old_heap_refs)
 }
 
@@ -1140,6 +1133,14 @@ fn Hdf5File::write_rebuilt_attributes(
     raise InvalidField("attribute creation order exceeds the file format")
   }
   let dense = attributes.length() > writer_dense_threshold
+  let (preferred_heap, preferred_name, preferred_order) = self.dense_attribute_component_spans(
+    header,
+  )
+  let replaced_types = [
+    _msg_nil, msg_object_continuation, msg_attribute_info, msg_attribute,
+  ]
+  let release = self.rebuilt_message_release_sections(header, replaced_types)
+  let edit = self.begin_metadata_edit(release, self.bytes.to_fixedarray(), tail)
   if !dense {
     for attribute in attributes {
       let encoded_size = if plan.version == 1 {
@@ -1167,15 +1168,59 @@ fn Hdf5File::write_rebuilt_attributes(
         shared_id: None,
       })
     }
-    let heap_offset = next_aligned_tail_start(
+    let provisional_offset = next_aligned_tail_start(
       self.bytes.length(),
       tail.length(),
       "append dense attribute metadata",
     )
-    let heap_address = file_offset_to_stored_address(
-      heap_offset,
+    let provisional_address = file_offset_to_stored_address(
+      provisional_offset,
       self.superblock.base_address,
     )
+    let (sized_heap, sized_index, sized_order) = encode_editable_dense_storage(
+      entries,
+      provisional_address,
+      offset_size,
+      length_size,
+      metadata_filters=metadata_filters.filters,
+      encoded_filters=metadata_filters.encoded,
+    )
+    let heap_size = sized_heap.length().to_uint64()
+    let index_size = sized_index.length().to_uint64()
+    let order_size = sized_order.length().to_uint64()
+    let heap_reuse = edit.reuse_preferred(preferred_heap, heap_size, 8UL)
+    let index_reuse = edit.reuse_preferred(preferred_name, index_size, 1UL)
+    let order_reuse = edit.reuse_preferred(preferred_order, order_size, 1UL)
+    let mut planned_tail = tail.length()
+    let heap_address = match heap_reuse {
+      Some(address) => address
+      None => {
+        let (address, next) = plan_metadata_append(
+          self, planned_tail, heap_size, "append dense attribute heap",
+        )
+        planned_tail = next
+        address
+      }
+    }
+    let index_address = match index_reuse {
+      Some(address) => address
+      None => {
+        let (address, next) = plan_metadata_append(
+          self, planned_tail, index_size, "append dense attribute name index",
+        )
+        planned_tail = next
+        address
+      }
+    }
+    let order_address = match order_reuse {
+      Some(address) => address
+      None => {
+        let (address, _next) = plan_metadata_append(
+          self, planned_tail, order_size, "append dense attribute order index",
+        )
+        address
+      }
+    }
     let (heap_bytes, index_bytes, order_bytes) = encode_editable_dense_storage(
       entries,
       heap_address,
@@ -1183,19 +1228,37 @@ fn Hdf5File::write_rebuilt_attributes(
       length_size,
       metadata_filters=metadata_filters.filters,
       encoded_filters=metadata_filters.encoded,
+      name_index_address=Some(index_address),
+      order_index_address=Some(order_address),
     )
-    let start = append_contiguous_dense_metadata(
-      tail,
-      self.bytes.length(),
-      heap_bytes,
-      index_bytes,
-      order_bytes,
-    )
-    guard start == heap_offset else {
-      raise InvalidField("dense attribute metadata address changed")
+    guard heap_bytes.length() == sized_heap.length() &&
+      index_bytes.length() == sized_index.length() &&
+      order_bytes.length() == sized_order.length() else {
+      raise InvalidField(
+        "dense attribute metadata size changed after placement",
+      )
     }
-    let index_address = heap_address + heap_bytes.length().to_uint64()
-    let order_address = index_address + index_bytes.length().to_uint64()
+    match heap_reuse {
+      Some(address) => edit.patch(self, address, heap_bytes)
+      None =>
+        edit.append_planned(
+          self, heap_address, heap_bytes, "dense attribute heap",
+        )
+    }
+    match index_reuse {
+      Some(address) => edit.patch(self, address, index_bytes)
+      None =>
+        edit.append_planned(
+          self, index_address, index_bytes, "dense attribute name index",
+        )
+    }
+    match order_reuse {
+      Some(address) => edit.patch(self, address, order_bytes)
+      None =>
+        edit.append_planned(
+          self, order_address, order_bytes, "dense attribute order index",
+        )
+    }
     dense_addresses = Some((heap_address, index_address, order_address))
   }
   let tracking = plan.track_order || dense
@@ -1231,13 +1294,8 @@ fn Hdf5File::write_rebuilt_attributes(
       }
     }
   }
-  self.write_rebuilt_object_messages(
-    address,
-    header,
-    [_msg_nil, msg_object_continuation, msg_attribute_info, msg_attribute],
-    new_messages,
-    tracking,
-    tail,
+  self.write_rebuilt_object_messages_in_edit(
+    address, header, replaced_types, new_messages, tracking, edit,
   )
 }
 

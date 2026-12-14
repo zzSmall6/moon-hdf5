@@ -650,7 +650,11 @@ fn fractal_heap_storage_sections(
     custom_filters~,
   )
   let result : Array[Hdf5FreeSection] = [
-    { address, size: heap.header_size.to_uint64(), section_type: 0, },
+    {
+      address,
+      size: (heap.header_size + metadata_checksum_size).to_uint64(),
+      section_type: 0,
+    },
   ]
   for block in heap.blocks {
     result.push({

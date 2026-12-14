@@ -49,7 +49,12 @@ fn Reader::new(bytes : Bytes) -> Reader {
 ///|
 fn Reader::at(bytes : Bytes, offset : Int32) -> Reader raise Hdf5Error {
   guard offset >= 0 && offset <= bytes.length() else {
-    raise InvalidField("offset outside input")
+    raise InvalidField(
+      "offset outside input: " +
+      offset.to_string() +
+      "/" +
+      bytes.length().to_string(),
+    )
   }
   { bytes, pos: offset, limit: bytes.length(), }
 }

@@ -1,5 +1,16 @@
 ///|
-test "dense group compaction releases previous heap and indexes" {
+fn metadata_section_reuses_released_storage(
+  released : Array[Hdf5FreeSection],
+  section : Hdf5FreeSection,
+) -> Bool {
+  released.any(old => {
+    old.address <= section.address &&
+    section.address + section.size <= old.address + old.size
+  })
+}
+
+///|
+test "dense group compaction reclaims previous heap and indexes" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(32768)
   writer.add_group("/many")
@@ -24,13 +35,17 @@ test "dense group compaction releases previous heap and indexes" {
     edited.object_header_at(edited.resolve("/many").address),
   )
   assert_eq(links.length(), 7)
-  for section in dense {
-    assert_true(free_sections_contain(edited, section.address, section.size))
+  let edited_header = edited.object_header_at(edited.resolve("/many").address)
+  let rewritten = edited.dense_link_storage_sections(edited_header)
+  if !rewritten.is_empty() {
+    for section in rewritten {
+      assert_true(metadata_section_reuses_released_storage(dense, section))
+    }
   }
 }
 
 ///|
-test "dense attribute compaction releases previous heap and indexes" {
+test "dense attribute compaction reclaims previous heap and indexes" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(32768)
   writer.add_dataset("/dense", [1UL], Int32Values([0]))
@@ -53,8 +68,154 @@ test "dense attribute compaction releases previous heap and indexes" {
   }
   let edited = Hdf5File::parse(bytes)
   assert_eq(edited.attributes("/dense").length(), 7)
-  for section in dense {
-    assert_true(free_sections_contain(edited, section.address, section.size))
+  let edited_header = edited.object_header_at(edited.resolve("/dense").address)
+  let rewritten = edited.dense_attribute_storage_sections(edited_header)
+  if !rewritten.is_empty() {
+    for section in rewritten {
+      assert_true(metadata_section_reuses_released_storage(dense, section))
+    }
+  }
+}
+
+///|
+test "repeated dense group edits reuse metadata in place" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_group("/many")
+  for index in 0..<10 {
+    writer.add_dataset(
+      "/many/value_" + index.to_string(),
+      [],
+      UInt64Values([index.to_uint64()]),
+    )
+  }
+  let file = Hdf5File::parse(writer.encode())
+  let original = file.dense_link_storage_sections(
+    file.object_header_at(file.resolve("/many").address),
+  )
+  assert_true(!original.is_empty())
+  let mut bytes = file.bytes
+  let mut stable_length = -1
+  for index in 0..<4 {
+    let current = Hdf5File::parse(bytes)
+    let old_name = if index == 0 {
+      "value_0"
+    } else {
+      "renamed" + (index - 1).to_string()
+    }
+    bytes = current.rename_link(
+      "/many",
+      old_name,
+      "renamed" + index.to_string(),
+    )
+    let edited = Hdf5File::parse(bytes)
+    let header = edited.object_header_at(edited.resolve("/many").address)
+    let rewritten = edited.dense_link_storage_sections(header)
+    assert_true(!rewritten.is_empty())
+    for section in rewritten {
+      assert_true(metadata_section_reuses_released_storage(original, section))
+    }
+    if stable_length < 0 {
+      stable_length = edited.bytes.length()
+    } else {
+      assert_eq(edited.bytes.length(), stable_length)
+    }
+  }
+}
+
+///|
+test "repeated dense attribute edits reuse metadata in place" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/dense", [1UL], Int32Values([0]))
+  for index in 0..<10 {
+    writer.add_attribute(
+      "/dense",
+      "attr_" + index.to_string(),
+      [1UL],
+      Int32Values([index]),
+    )
+  }
+  let file = Hdf5File::parse(writer.encode())
+  let original = file.dense_attribute_storage_sections(
+    file.object_header_at(file.resolve("/dense").address),
+  )
+  assert_true(!original.is_empty())
+  let mut bytes = file.bytes
+  let mut stable_length = -1
+  for index in 0..<4 {
+    let current = Hdf5File::parse(bytes)
+    let old_name = if index == 0 {
+      "attr_0"
+    } else {
+      "attr_x" + (index - 1).to_string()
+    }
+    bytes = current.rename_attribute(
+      "/dense",
+      old_name,
+      "attr_x" + index.to_string(),
+    )
+    let edited = Hdf5File::parse(bytes)
+    let header = edited.object_header_at(edited.resolve("/dense").address)
+    let rewritten = edited.dense_attribute_storage_sections(header)
+    assert_true(!rewritten.is_empty())
+    for section in rewritten {
+      assert_true(metadata_section_reuses_released_storage(original, section))
+    }
+    if stable_length < 0 {
+      stable_length = edited.bytes.length()
+    } else {
+      assert_eq(edited.bytes.length(), stable_length)
+    }
+  }
+}
+
+///|
+test "paged files reuse dense metadata in place" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_page_size(4096)
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/dense", [1UL], Int32Values([0]))
+  for index in 0..<10 {
+    writer.add_attribute(
+      "/dense",
+      "attr_" + index.to_string(),
+      [1UL],
+      Int32Values([index]),
+    )
+  }
+  let file = Hdf5File::parse(writer.encode())
+  assert_true(file.file_space_info().unwrap().strategy == Paged)
+  let original = file.dense_attribute_storage_sections(
+    file.object_header_at(file.resolve("/dense").address),
+  )
+  assert_true(!original.is_empty())
+  let mut bytes = file.bytes
+  let mut stable_length = -1
+  for index in 0..<3 {
+    let current = Hdf5File::parse(bytes)
+    let old_name = if index == 0 {
+      "attr_0"
+    } else {
+      "attr_p" + (index - 1).to_string()
+    }
+    bytes = current.rename_attribute(
+      "/dense",
+      old_name,
+      "attr_p" + index.to_string(),
+    )
+    let edited = Hdf5File::parse(bytes)
+    let header = edited.object_header_at(edited.resolve("/dense").address)
+    let rewritten = edited.dense_attribute_storage_sections(header)
+    assert_true(!rewritten.is_empty())
+    for section in rewritten {
+      assert_true(metadata_section_reuses_released_storage(original, section))
+    }
+    if stable_length < 0 {
+      stable_length = edited.bytes.length()
+    } else {
+      assert_eq(edited.bytes.length(), stable_length)
+    }
   }
 }
 
