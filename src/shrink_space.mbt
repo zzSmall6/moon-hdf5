@@ -97,28 +97,18 @@ fn Hdf5File::prepare_shrunk_storage(
 }
 
 ///|
-fn Hdf5File::rebuild_existing_chunk_tree(
+fn Hdf5File::encode_shrunk_chunk_tree(
   self : Hdf5File,
   header : ObjectHeader,
   metadata : DatasetMetadata,
   kept : Array[RawChunkRecord],
-  output : FixedArray[Byte],
-  tail : @buffer.Buffer,
+  address : UInt64,
 ) -> Bytes raise Hdf5Error {
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
   }
-  let offset = next_aligned_tail_start(
-    self.bytes.length(),
-    tail.length(),
-    "rebuild shrunk chunk index",
-  )
-  let address = file_offset_to_stored_address(
-    offset,
-    self.superblock.base_address,
-  )
-  let tree = match metadata.layout.chunk_index {
+  match metadata.layout.chunk_index {
     BTreeV1 if kept.is_empty() => {
       let buffer = @buffer.Buffer::Buffer()
       buffer.write_bytes(b"TREE\x01\x00")
@@ -210,15 +200,63 @@ fn Hdf5File::rebuild_existing_chunk_tree(
     }
     _ => raise InvalidField("unexpected shrink index")
   }
-  append_aligned_bytes_to_tail(
-    tail,
-    self.bytes.length(),
-    tree,
-    "rebuild shrunk chunk index",
+}
+
+///|
+fn Hdf5File::rebuild_existing_chunk_tree(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  kept : Array[RawChunkRecord],
+  output : FixedArray[Byte],
+  tail : @buffer.Buffer,
+) -> Bytes raise Hdf5Error {
+  let old_sections = self.chunk_index_storage_sections(metadata)
+  let edit = self.begin_metadata_edit(old_sections, output, tail)
+  let provisional = self.encode_shrunk_chunk_tree(
+    header,
+    metadata,
+    kept,
+    metadata.layout.data_address,
   )
-  |> ignore
+  let size = provisional.length().to_uint64()
+  let preferred = self.metadata_component_span(old_sections)
+  let reused = edit.reuse_preferred(preferred, size, 8UL)
+  let (address, tree) = match reused {
+    Some(address) => {
+      let encoded = if address == metadata.layout.data_address {
+        provisional
+      } else {
+        self.encode_shrunk_chunk_tree(header, metadata, kept, address)
+      }
+      guard encoded.length() == provisional.length() else {
+        raise InvalidField("shrunk chunk index size changed after placement")
+      }
+      (address, encoded)
+    }
+    None => {
+      let (address, _next) = plan_metadata_append(
+        self,
+        tail.length(),
+        size,
+        "rebuild shrunk chunk index",
+      )
+      let encoded = self.encode_shrunk_chunk_tree(
+        header, metadata, kept, address,
+      )
+      guard encoded.length() == provisional.length() else {
+        raise InvalidField("shrunk chunk index size changed while appending")
+      }
+      (address, encoded)
+    }
+  }
+  match reused {
+    Some(_) => edit.patch(self, address, tree)
+    None =>
+      edit.append_planned(self, address, tree, "rebuild shrunk chunk index")
+  }
   patch_little_endian_uint(
-    output,
+    edit.output,
     metadata.layout.data_address_offset,
     metadata.layout.data_address_width,
     address,
@@ -227,10 +265,10 @@ fn Hdf5File::rebuild_existing_chunk_tree(
   let message = header.first(msg_data_layout).unwrap()
   if message.checksum_offset >= 0 {
     patch_metadata_checksum_in_place(
-      output,
+      edit.output,
       message.chunk_start,
       message.checksum_offset,
     )
   }
-  self.finish_appended_image(output, tail)
+  self.finish_metadata_edit(edit)
 }

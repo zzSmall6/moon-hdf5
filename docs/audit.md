@@ -14,11 +14,13 @@ continued writes.
   manager; ambiguous live/free or shared payload overlaps are rejected.
 - Chunk patches allocate before releasing replaced payloads and compressed
   tails. Dataset deletion removes hard aliases before committing conservative
-  fixed-width payload reclamation. Reachable references, vlen data and uncertain
-  traversal disable raw-payload reclamation. Metadata rebuilds reuse released
-  continuations and dense heap/index extents in the same edit transaction,
-  append only when no extent fits, and return unshared global heaps. Explicit
-  whole-file compaction rebuilds only reachable objects.
+  fixed-width payload reclamation. Reachable references, vlen data, virtual
+  storage and uncertain traversal disable raw-payload reclamation. Subtree
+  deletion applies the same rule to newly unreachable descendant datasets.
+  Metadata rebuilds reuse released continuations and dense heap/index extents in
+  the same edit transaction, append only when no extent fits, and return
+  unshared global heaps. Explicit whole-file compaction rebuilds only reachable
+  objects.
 - Shrinking removes fully excluded index entries even without a manager.
   Partial chunks receive exact fill bytes before resize, preserving surviving
   raw values. Regrowth cannot resurrect discarded values; mixed resize keeps
@@ -48,7 +50,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 642 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 645 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -141,7 +143,8 @@ delete data still used by another slot, a custom fill or another dataset.
 Version-4 same-file object references stay inline; external object references
 and version-4 region/attribute references clone their indirect payloads.
 Legacy region references clone their descriptor payloads as well. Heap
-collections still split at 65,535 objects, and old heaps remain allocated.
+collections still split at 65,535 objects, and old heaps remain when a surviving
+descriptor still references them.
 
 Writer variable-length sequence datatypes now accept bases that contain nested
 variable-length fields. Four new tests cover direct nested vlen output and
@@ -485,16 +488,27 @@ contributes its headers, continuations, dense metadata, symbol table, chunk
 indexes and virtual heap. Global heap collections referenced by removed objects
 or attributes are released only when no surviving object, attribute or fill
 value still references them; shared GCOL payloads remain. The conservative
-raw-payload rules are unchanged: a deleted dataset can release its eligible
-fixed-width payload, but deleting a group does not release descendant dataset
-payloads.
+raw-payload rules now apply to whole subtrees: a deleted group releases eligible
+descendant fixed-width, contiguous and chunked payloads while live references,
+variable-length values, virtual storage or unknown traversal retain the
+conservative fallback.
+
+Resize applies the same metadata transaction to chunk-index replacement. A
+shrunk v1 or v2 B-tree is encoded at a reused released extent or appended and
+the replaced tree is returned to the metadata manager. Fixed-array and
+extensible-array records are cleared in place, so their structural pages remain
+live. Global heap collections that were reachable before the resize but are no
+longer referenced by any resulting object, attribute or fill are released;
+collections still referenced by retained values remain.
 
 The earlier seven regressions plus three in-place reuse checks extend the suite
-from 632 to 642 tests per target. They cover dense link and dense attribute
-replacement, repeated compact and paged in-place reuse, deleted
+from 632 to 642 tests per target. Three further regressions extend it to 645.
+They cover descendant group raw reclamation, v2 B-tree index reuse or release,
+and resize-time global heap reclamation, alongside dense link and dense
+attribute replacement, repeated compact and paged in-place reuse, deleted
 fixed-array/extensible-array/v2 chunk indexes, v1 chunk B-tree extent
-enumeration, group subtree reclamation, variable-length fill reachability and
-vlen attribute deletion.
+enumeration, group subtree metadata reclamation, variable-length fill
+reachability and vlen attribute deletion.
 `verify_metadata_reclaim.py` independently creates persistent HDF5 1.14.6 files
 with a dense group and a v1 chunk index, deletes them through MoonBit, verifies
 the former object/header and chunk addresses are covered by
@@ -517,12 +531,13 @@ preserved; `set_file_space_reserve`, `set_file_space_page_size`,
 
 SWMR, MPI/parallel output, non-seekable sinks, arbitrary background garbage
 collection and a complete page-strategy allocator remain outside this subset.
-Documented edits and object deletion reclaim their owned metadata in place when
-a persistent manager exists; a deleted group retains descendant raw payloads,
-and resize retains old index pages and heap collections. Whole-file reclamation
-remains an explicit `compact()` or source/sink `compact_to()` rebuild over the
-supported value/filter/reference subset. In-place reclamation is not an
-arbitrary-liveness allocator.
+Documented edits and object deletion reclaim their owned metadata and eligible
+descendant raw payloads in place when a persistent manager exists. Resize
+reclaims replaced v1/v2 B-tree metadata and unshared heap collections, while
+fixed/extensible-array structural pages and shared heaps remain. Whole-file
+reclamation remains an explicit `compact()` or source/sink `compact_to()`
+rebuild over the supported value/filter/reference subset. In-place reclamation
+is not an arbitrary-liveness allocator.
 Malformed-input detection is not exhaustive, and recorded free sections are not
 a liveness proof for arbitrary corrupt files. Memory, datatype and mapping
 limits are stated in the compatibility matrix and design document.

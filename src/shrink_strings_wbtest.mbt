@@ -55,6 +55,35 @@ test "string shrinking preserves extent intersections and regrowth fills" {
 }
 
 ///|
+test "resize releases superseded global heap collections" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(65536)
+  writer.add_extensible_dataset(
+    "/data",
+    [4UL, 4UL],
+    [None, None],
+    [2U, 2U],
+    VariableStringValues(
+      Array::makei(16, index => "value-" + index.to_string()),
+    ),
+    fill_value=VariableStringValues([""]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let node = file.resolve("/data")
+  let refs : Array[UInt64] = []
+  file.object_global_heap_refs(file.object_header_at(node.address), refs)
+  assert_true(!refs.is_empty())
+  let old_sections = refs.map(address => {
+    file.global_heap_collection_section(address)
+  })
+  let shrunk = Hdf5File::parse(file.resize_dataset("/data", [0UL, 4UL]))
+  for section in old_sections {
+    assert_true(free_sections_contain(shrunk, section.address, section.size))
+  }
+  assert_eq(resize_test_strings(shrunk.read_dataset("/data")), [])
+}
+
+///|
 test "mixed string resize and repeated partial shrink preserve only retained values" {
   let writer = Hdf5Writer::new()
   writer.add_extensible_dataset(

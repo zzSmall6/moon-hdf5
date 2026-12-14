@@ -272,10 +272,12 @@ fn Hdf5File::initialize_implicit_growth(
 /// Nested variable-length values, compound/array fields and legacy or version-4
 /// region/attribute references are traversed recursively. Sequences clone all
 /// allocated retained chunks; strings and other boundary values clone only the
-/// sanitized chunks. Old heaps remain allocated. Heap sanitization supports
+/// sanitized chunks. Heap collections no longer referenced by a surviving value
+/// are released; shared collections remain. Heap sanitization supports
 /// shuffle/deflate. Same-file version-4 object references remain inline.
-/// Index metadata remains allocated. Mixed growth/shrink retains only the
-/// intersection of the old and new extents.
+/// Replaced v1/v2 B-tree metadata is reused or released; fixed/extensible-array
+/// structural pages remain. Mixed growth/shrink retains only the intersection
+/// of the old and new extents.
 ///
 /// Only bytes-backed files and chunked datasets with a single-chunk, implicit,
 /// fixed-array, extensible-array, version-2 B-tree or legacy version-1 B-tree
@@ -289,7 +291,12 @@ pub fn Hdf5File::resize_dataset(
   path : String,
   dimensions : Array[UInt64],
 ) -> Bytes raise Hdf5Error {
-  self.resize_dataset_impl(path, dimensions, true)
+  let old_heap_refs = self.reachable_global_heap_refs() catch { _ => [] }
+  let bytes = self.resize_dataset_impl(path, dimensions, true)
+  if old_heap_refs.is_empty() {
+    return bytes
+  }
+  Hdf5File::parse(bytes).release_unreferenced_object_heaps(old_heap_refs)
 }
 
 ///|

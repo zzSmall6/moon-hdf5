@@ -63,10 +63,11 @@ def verify() -> None:
                         assert handle["data"].id.get_num_chunks() == 2
                         reclaimed = sum(item.size for item in removed)
                         current_free = handle.id.get_freespace()
-                        # Metadata edits may consume manager free space while
-                        # the removed chunks are returned, so the aggregate
-                        # free-space counter is bounded rather than exact.
-                        assert reclaimed <= current_free <= free + reclaimed
+                        # Rebuilt B-tree metadata may also be returned, so the
+                        # aggregate counter is not bounded above by the removed
+                        # chunks alone. The removed regions must still appear in
+                        # the free-space section list below.
+                        assert reclaimed <= current_free
                         regions = sections(handle)
                         assert all(any(start <= item.byte_offset - 512 and
                                        item.byte_offset - 512 + item.size <= start + size

@@ -92,8 +92,11 @@ parallel HDF5 and non-seekable output are outside the current implementation.
 In-place edits reuse released metadata when it fits and otherwise append
 storage; superseded metadata is returned to a persistent metadata free-space
 manager, and vlen/reference global heaps are released when no surviving object
-still references them. Files are not shrunk, group deletion retains descendant
-raw payloads, and resize retains old index pages, so call `compact()` when a
+still references them. Files are not shrunk. Group deletion reclaims eligible
+descendant fixed-width payloads when reachability is unambiguous; live
+references, variable-length data and virtual storage retain the conservative
+fallback. Rebuilt v1/v2 chunk-B-tree metadata is reused or freed, while
+fixed/extensible-array structural pages can remain, so call `compact()` when a
 fresh image is required. Compaction requires the supported
 value/filter/reference subset. `compact_to` supports bytes- or source-backed
 inputs and a caller-provided sink; `compact()` remains the in-memory convenience
@@ -116,7 +119,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-642 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+645 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

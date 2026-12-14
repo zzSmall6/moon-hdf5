@@ -228,3 +228,138 @@ fn Hdf5File::prepare_deleted_storage(
   }
   Some({ raw, changed: true, })
 }
+
+///|
+/// Collects raw payload extents owned by datasets that were reachable in
+/// `self` but are no longer reachable from `final_file`. The same conservative
+/// guards used for single-dataset deletion apply: reachable references, live
+/// variable-length datasets, virtual layouts and unknown traversal block raw
+/// reclamation. A live dataset must not overlap a released extent.
+fn Hdf5File::unreachable_deleted_raw_sections(
+  self : Hdf5File,
+  final_file : Hdf5File,
+  old_addresses : Array[UInt64],
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  let info = match final_file.file_space_info() {
+    Some(info) if supports_persisted_raw_space(info) => info
+    _ => return []
+  }
+  let live_addresses = final_file.reachable_object_addresses()
+  let dead_addresses : Array[UInt64] = []
+  for address in old_addresses {
+    if !live_addresses.contains(address) {
+      dead_addresses.push(address)
+    }
+  }
+  if dead_addresses.is_empty() {
+    return []
+  }
+  let paths = ["/"]
+  for node in final_file.walk() {
+    if node.kind == Unknown {
+      return []
+    }
+    if !paths.contains(node.path) {
+      paths.push(node.path)
+    }
+    if node.kind == Dataset {
+      let metadata = read_dataset_metadata(
+        final_file.object_header_at(node.address),
+        final_file.superblock.offset_size,
+        final_file.superblock.length_size,
+      )
+      if datatype_contains_reference(metadata.datatype) ||
+        datatype_contains_vlen(metadata.datatype) ||
+        metadata.layout.kind() == Virtual {
+        return []
+      }
+    }
+  }
+  for path in paths {
+    for attribute in final_file.attributes(path) {
+      if datatype_contains_reference(attribute.datatype) {
+        return []
+      }
+    }
+  }
+  let released : Array[Hdf5FreeSection] = []
+  for address in dead_addresses {
+    let header = self.object_header_at(address)
+    if object_kind(header) != Dataset {
+      continue
+    }
+    let metadata = read_dataset_metadata(
+      header,
+      self.superblock.offset_size,
+      self.superblock.length_size,
+    )
+    if datatype_contains_reference(metadata.datatype) {
+      return []
+    }
+    metadata_add_regions(released, self.deletion_raw_sections(header, metadata))
+  }
+  if released.is_empty() {
+    return []
+  }
+  space_validate_regions(released)
+  for node in final_file.walk() {
+    if node.kind != Dataset {
+      continue
+    }
+    let live_header = final_file.object_header_at(node.address)
+    let live_metadata = read_dataset_metadata(
+      live_header,
+      final_file.superblock.offset_size,
+      final_file.superblock.length_size,
+    )
+    let live = final_file.deletion_raw_sections(live_header, live_metadata)
+    guard !released.any(section => {
+      live.any(region => {
+        section.address < region.address + region.size &&
+        region.address < section.address + section.size
+      })
+    }) else {
+      raise InvalidField("deleted subtree storage overlaps another dataset")
+    }
+  }
+  let raw = final_file.raw_space_state(info)
+  for section in released {
+    guard section.size <= 0x7FFFFFFFUL else {
+      raise InvalidField("deleted subtree storage is too large")
+    }
+    self.space_read(section.address, section.size.to_int()) |> ignore
+    guard !raw.all_managers.any(manager => {
+      manager.sections.any(free => {
+        section.address < free.address + free.size &&
+        free.address < section.address + section.size
+      })
+    }) else {
+      raise InvalidField("deleted subtree storage overlaps recorded free space")
+    }
+  }
+  released
+}
+
+///|
+/// Commits raw-data releases through the persistent raw-space manager.
+fn Hdf5File::commit_raw_release_bytes(
+  self : Hdf5File,
+  regions : Array[Hdf5FreeSection],
+) -> Bytes raise Hdf5Error {
+  if regions.is_empty() {
+    return self.bytes
+  }
+  let info = match self.file_space_info() {
+    Some(info) if supports_persisted_raw_space(info) => info
+    _ => return self.bytes
+  }
+  let raw = self.raw_space_state(info)
+  self.validate_metadata_release(regions, raw)
+  for region in regions {
+    raw.release(region.address, region.size)
+  }
+  let output = self.bytes.to_fixedarray()
+  let tail = @buffer.Buffer::Buffer()
+  self.commit_raw_space_state(raw, output, tail)
+  self.finish_appended_image(output, tail)
+}

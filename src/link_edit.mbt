@@ -826,9 +826,10 @@ pub fn Hdf5File::delete_link(
 /// and virtual heaps. Global heap collections are released when no surviving
 /// object, attribute or fill references them. Eligible fixed-width target
 /// dataset payloads are returned to a persistent aggregate raw manager when no
-/// reachable reference datatype is present. Descendant dataset payloads of a
-/// deleted group and unsupported storage remain allocated. Deleting a link
-/// alone does not reclaim storage.
+/// reachable reference datatype is present. Deleting a group applies the same
+/// reachability check to newly unreachable descendant datasets. Live
+/// references, variable-length or virtual storage and unknown traversal retain
+/// the conservative fallback. Deleting a link alone does not reclaim storage.
 pub fn Hdf5File::delete_object(
   self : Hdf5File,
   path : String,
@@ -841,7 +842,6 @@ pub fn Hdf5File::delete_object(
     raise InvalidArgument("the root group cannot be deleted")
   }
   let old_addresses = self.reachable_object_addresses()
-  let reclaimed = self.prepare_deleted_storage(target)
   let group_addresses = [self.root_address()]
   for node in self.walk() {
     if node.kind == Group && !group_addresses.contains(node.address) {
@@ -876,7 +876,11 @@ pub fn Hdf5File::delete_object(
   guard removed else {
     raise InvalidArgument("object has no removable hard link: " + path)
   }
-  let patched = finish_chunk_space_patch(bytes, reclaimed)
+  let final_file = Hdf5File::parse(bytes)
+  let raw_release = self.unreachable_deleted_raw_sections(
+    final_file, old_addresses,
+  )
+  let patched = final_file.commit_raw_release_bytes(raw_release)
   let final_file = Hdf5File::parse(patched)
   let release = self.unreachable_storage_sections(final_file, old_addresses)
   final_file.commit_metadata_release_bytes(release)

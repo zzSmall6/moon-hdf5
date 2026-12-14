@@ -285,11 +285,13 @@ continuation chunks and replaced dense heaps and v2 B-trees; symbol-table
 conversion releases its local heap, group B-tree and symbol nodes. When object
 deletion makes a subtree unreachable, its object headers, continuations, dense
 storage, symbol tables, chunk indexes and virtual heaps are collected after the
-final hard link is removed. Global heap collections referenced only by removed
-objects or attributes release their GCOL payloads; a collection retained by any
-surviving object, attribute or fill value is preserved. Metadata releases use
-the persistent metadata manager slot and are ignored when no supported persisted
-file-space strategy exists.
+final hard link is removed. Eligible fixed-width descendant dataset payloads are
+returned to the raw manager when no live reference, variable-length value or
+virtual layout requires the conservative fallback. Global heap collections
+referenced only by removed objects or attributes release their GCOL payloads; a
+collection retained by any surviving object, attribute or fill value is
+preserved. Metadata releases use the persistent metadata manager slot and are
+ignored when no supported persisted file-space strategy exists.
 The file is never shrunk. Contiguous allocation can reuse an existing
 persistent aggregate or paged raw manager; `relocate_dataset_storage` also
 returns the old payload region. Non-paged allocation uses aligned best fit,
@@ -338,7 +340,9 @@ and dense-storage extents when they fit, then return the remainder to the
 metadata manager after the new messages are laid out. Global heap collections
 referenced by the edited object before the rebuild are released only when no
 object, attribute or fill value in the resulting image still references them.
-Chunk-index pages rebuilt by resize retain their existing append path.
+Chunk-index pages rebuilt by resize use the same transaction: replaced v1/v2
+B-trees are reused or released. Fixed-array and extensible-array records are
+cleared in place, so their structural pages remain live.
 
 Dataset deletion prepares a conservative raw-payload release plan before
 modifying links, then commits it only after every hard alias is removed. It
@@ -401,16 +405,17 @@ not delete objects still used by another slot or the fill message. The clone
 walk recurses through sequences, compounds, arrays, nested strings and legacy
 or version-4 region/attribute references. Version-4 same-file object references
 remain inline. Collections split at 65,535 objects and must fit the file length
-width. In-place shrinking leaves its old index pages and heap collections
-allocated; explicit compaction is the whole-file reclamation path. Heap payloads
-are buffered per batch, and partial
+width. In-place shrinking reuses or releases replaced v1/v2 B-tree metadata and
+heap collections that no surviving value references; fixed/extensible-array
+structural pages and shared collections remain. Explicit compaction is the
+whole-file reclamation path. Heap payloads are buffered per batch, and partial
 sanitization supports only shuffle/deflate. Strings and compound/array boundary
 values are cloned in sanitized chunks. Sequences, including sequences of
 references or nested variable-length values, clone every allocated retained
 chunk, including aligned shrink, to isolate values shared with fills, other
-slots or other datasets. This uses per-chunk/batch buffers and retains the
-original heaps. Fixed compound/array bases and numeric byte orders keep raw
-payload bits.
+slots or other datasets. This uses per-chunk/batch buffers and retains shared or
+still-referenced heaps. Fixed compound/array bases and numeric byte orders keep
+raw payload bits.
 
 ### Explicit whole-file compaction
 

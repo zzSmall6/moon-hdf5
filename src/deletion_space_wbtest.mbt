@@ -61,6 +61,40 @@ test "deleting fixed-width datasets returns contiguous and chunk raw space" {
 }
 
 ///|
+test "deleting a group reclaims descendant raw storage except aliases" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(65536)
+  writer.add_group("/tree")
+  writer.add_group("/tree/nested")
+  writer.add_dataset(
+    "/tree/nested/drop",
+    [128UL],
+    Int32Values(Array::make(128, 7)),
+  )
+  writer.add_chunked_dataset(
+    "/tree/chunked",
+    [16UL, 16UL],
+    [4U, 4U],
+    Int32Values(Array::make(256, 9)),
+  )
+  writer.add_dataset("/tree/kept", [64UL], Int32Values(Array::make(64, 11)))
+  writer.add_hard_link("/", "keep_alias", "/tree/kept")
+  let file = Hdf5File::parse(writer.encode())
+  let drop = file.read_dataset_metadata("/tree/nested/drop").layout.data_size
+  let chunked = patch_space_stored(file, "/tree/chunked")
+  let free = raw_allocation_free_total(file)
+  let metadata_free = metadata_allocation_free_total(file)
+  let edited = Hdf5File::parse(file.delete_object("/tree"))
+  assert_eq(raw_allocation_free_total(edited), free + drop + chunked)
+  assert_true(metadata_allocation_free_total(edited) > metadata_free)
+  assert_true(!edited.exists("/tree"))
+  assert_eq(
+    integer_values(edited.read_dataset("/keep_alias")),
+    Array::make(64, 11L),
+  )
+}
+
+///|
 test "deleting a hard link keeps the target and does not reclaim storage" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(8192)

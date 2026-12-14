@@ -1111,11 +1111,20 @@ fn Hdf5File::release_unreferenced_object_heaps(
   let live_refs = self.reachable_global_heap_refs() catch {
     _ => return self.bytes
   }
+  let managers = self.free_space_managers() catch { _ => [] }
   let regions : Array[Hdf5FreeSection] = []
   for address in old_refs {
     if !live_refs.contains(address) {
       let section = self.global_heap_collection_section(address) catch {
         _ => continue
+      }
+      guard !managers.any(manager => {
+        manager.sections.any(free => {
+          section.address < free.address + free.size &&
+          free.address < section.address + section.size
+        })
+      }) else {
+        continue
       }
       metadata_add_region(regions, section.address, section.size)
     }
