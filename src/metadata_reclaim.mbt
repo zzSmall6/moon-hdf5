@@ -879,20 +879,24 @@ fn Hdf5File::global_heap_collection_section(
   address : UInt64,
 ) -> Hdf5FreeSection raise Hdf5Error {
   let length_size = self.superblock.length_size
-  let offset = address_to_offset(address, self.superblock.base_address)
-  let header = self.bytes
-    .get_view(start=offset, end=offset + 8 + length_size)
-    .unwrap()
-    .to_owned()
+  let absolute = source_address_to_offset(address, self.superblock.base_address)
+  let header_size = 8 + length_size
+  guard absolute <= self.superblock.end_of_file_address &&
+    header_size.to_uint64() <= self.superblock.end_of_file_address - absolute else {
+    raise InvalidField("global heap collection header lies outside the file")
+  }
+  guard absolute <= 0x7FFFFFFFUL &&
+    absolute <= 0x7FFFFFFFUL - header_size.to_uint64() else {
+    raise InvalidField("global heap collection header is out of range")
+  }
+  let header = self.metadata_source().read_at(absolute, header_size)
   let reader = Reader::new(header)
   guard reader.read_bytes(4) == b"GCOL" && reader.read_u8() == b'\x01' else {
     raise InvalidField("invalid global heap collection")
   }
   reader.skip(3)
   let size = reader.read_uint_le(length_size)
-  guard size >= (8 + length_size).to_uint64() &&
-    offset.to_uint64() <= 0x7FFFFFFFUL &&
-    size <= 0x7FFFFFFFUL - offset.to_uint64() else {
+  guard size >= (8 + length_size).to_uint64() && size <= 0x7FFFFFFFUL - absolute else {
     raise InvalidField("global heap collection size is out of range")
   }
   metadata_region(address, size)

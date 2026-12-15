@@ -361,3 +361,22 @@ test "deleting a vlen attribute reclaims its former global heap" {
   }
   assert_eq(integer_values(edited.read_dataset("/values")), [7L])
 }
+
+///|
+test "global heap section rejects addresses outside the file" {
+  let writer = Hdf5Writer::new()
+  writer.add_dataset("/values", [1UL], Int32Values([7]))
+  let bytes = writer.encode()
+  for file in [Hdf5File::parse(bytes), Hdf5File::parse_source(bytes)] {
+    let error = try {
+      file.global_heap_collection_section(
+        file.superblock.end_of_file_address + 8UL,
+      )
+      |> ignore
+      None
+    } catch {
+      error => Some(error)
+    }
+    assert_true(error is Some(InvalidField(_)))
+  }
+}

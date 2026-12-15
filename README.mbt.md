@@ -34,81 +34,50 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
 ```
 
 - **Read:** compact, contiguous, chunked, external and virtual datasets;
-  attributes, links, committed types, variable-length values and references.
-  `Hdf5Resolver` accesses caller-registered external files.
-- **Write:** groups, datasets and attributes with scalar/simple/null
-  dataspaces, hard/soft/external links and alias-prefix object creation;
-  resizable chunked storage,
-  built-in/custom filters (including SZIP), fills, packed or explicitly laid-out compound
-  records with zero-filled padding, IEEE binary128 values, alias-resolved
-  references and dense/shared metadata.
-- **Convert:** `*_as`, `convert_to` and `*_typed` APIs use strict conversion by
-  default. Lossy and no-conversion policies are explicit options.
+  attributes, links, committed datatypes, nested vlen values and legacy/version-4
+  references. `Hdf5Resolver` accesses caller-registered external files.
+- **Write:** groups, scalar/simple/null datasets and attributes, hard/soft/external
+  links, chunked/resizable storage and committed types; built-in and custom
+  filters including SZIP; fills; packed or explicit compound layouts; x87 and
+  IEEE binary128; alias-resolved references; compact/dense/shared metadata.
+- **Convert:** `*_as`, `convert_to` and typed APIs use strict conversion by
+  default; lossy and no-conversion policies are explicit.
 - **Stream:** `parse_source`, chunk/selection iterators, `Hdf5Sink`, `copy_to`,
-  `Hdf5ChunkSource` and `Hdf5ValueSource` avoid complete dataset/output buffers.
-  Source callbacks must be repeatable; typed source APIs convert each block.
-- **Edit:** patch values, resize/append datasets, add/rename/delete attributes
-  and links, and create/delete objects. Each edit returns a new byte image.
-  `Hdf5File::compact()` rebuilds only the reachable hierarchy, so obsolete
-  object headers, heaps, index pages, abandoned chunks and interior holes are
-  not copied. Optional page size/reserve settings keep later HDF5 writes
-  efficient, and the original user block is retained by default.
-  `Hdf5File::compact_to(sink)` accepts source-backed files and streams
-  contiguous data in bounded blocks and chunked data one chunk at a time,
-  without materializing the complete output image.
-- **Inspect/reuse space:** `file_space_info` and `free_space_managers` inspect
-  persisted sections. Contiguous allocation and `relocate_dataset_storage`
-  reuse persistent aggregate raw-data space; relocation supports contiguous
-  data, explicit chunk indexes and implicit maximum-grid spans, preserving
-  stored bytes.
-  Paged files route sub-page raw storage through the DRAW manager and pages or
-  larger requests through the generic large manager, promoting completed pages.
-  When no raw-data manager exists, relocation appends aligned payloads and
-  installs a manager for the previous storage.
-  Chunk patches reuse free regions and return replaced bytes or shrink tails.
-  Object deletion reclaims eligible dataset payloads, including variable-length
-  data and unfiltered implicit maximum-grid spans; surviving same-file
-  references protect only the objects they target. Implicit datasets also
-  relocate, resize and append within their bounded maximum extents.
-  Shrinking clears removed values, prunes chunk indexes and can return removed
-  payloads, processing partial boundary chunks individually;
-  standalone variable-length strings, sequences and all documented reference
-  datatypes also support shrinking. Heap-backed descriptors are cloned
-  recursively, so nested variable-length values and reference sequences keep
-  independent ownership after partial or aligned shrinking.
-  `set_file_space_reserve(bytes)` creates a new persistent raw manager with a
-  zero-filled reserve. `set_file_space_page_size(bytes)` selects the persistent
-  paged strategy and routes reserves below one page to DRAW and page-or-larger
-  reserves to the large manager; shared-message output must be disabled with
-  either option.
+  `Hdf5ChunkSource` and `Hdf5ValueSource` bound value buffers. Source callbacks
+  must be repeatable.
+- **Edit:** patch values, resize/append/shrink, add/rename/delete attributes and
+  links, and create/delete objects. Each edit returns a new byte image.
+- **Reuse and reclaim:** inspect persisted free-space managers, reuse raw space,
+  relocate contiguous/chunked storage, and reclaim superseded metadata, replaced
+  B-tree indexes and unreferenced variable-length global heaps. Group deletion
+  reclaims eligible descendant payloads; same-file references protect only
+  their targets. In-place edits never shorten the file.
+- **Compact:** `Hdf5File::compact()` rebuilds only the reachable hierarchy and
+  omits obsolete headers, heaps, index pages, replaced chunks and holes.
+  `compact_to(sink)` supports source-backed input, streaming contiguous values
+  in bounded blocks and chunked values one chunk at a time. Optional page-size,
+  reserve and user-block settings remain available for continued HDF5 writes.
 
 See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility.md),
 [design](docs/design.md) and [audit](docs/audit.md) for contracts and evidence.
 
 ## Boundaries
 
-This is a common-file subset, not a complete libhdf5 replacement. SWMR,
-parallel HDF5 and non-seekable output are outside the current implementation.
-In-place edits reuse released metadata when it fits and otherwise append
-storage; superseded metadata is returned to a persistent metadata free-space
-manager, and vlen/reference global heaps are released when no surviving object
-still references them. Files are not shrunk. Group deletion reclaims eligible
-descendant dataset payloads, including variable-length storage; same-file
-references protect only their targets. External and virtual layouts contribute
-no reclaimable local payload, while unknown traversal and unreadable live
-references retain the conservative fallback. Rebuilt v1/v2 chunk-B-tree
-metadata is reused or freed, while
-fixed/extensible-array structural pages can remain, so call `compact()` when a
-fresh image is required. Compaction requires the supported
-value/filter/reference subset. `compact_to` supports bytes- or source-backed
-inputs and a caller-provided sink; `compact()` remains the in-memory convenience
-form.
+This is a common-file subset, not a complete libhdf5 replacement. SWMR, parallel
+HDF5 and non-seekable output are outside the current implementation. In-place
+edits reuse released metadata when it fits and otherwise append; structural
+fixed/extensible-array pages and shared heaps can remain, so call `compact()`
+when a fresh image is required. Compaction requires the supported
+value/filter/reference subset.
 
 Single dataset/selection results and ordinary writer inputs remain resident;
-iterators and source callbacks bound value buffers. Variable-length streaming
-still plans global heaps. External files and custom filters require caller
-registration. Exact format and conversion limits are in the compatibility matrix.
-Malformed-input detection is not exhaustive.
+iterators and source callbacks bound value buffers. Editing sparse chunked
+datasets allocates scratch tables proportional to the logical chunk grid, and
+variable-length/reference reachability scans can materialize one dataset payload
+at a time. Variable-length streaming still plans global heaps. External files
+and custom filters require caller registration. Exact format, conversion and
+memory limits are in the compatibility matrix; malformed-input detection is not
+exhaustive.
 
 ## CLI and Development
 
@@ -121,9 +90,10 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-653 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+654 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
-The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
+The [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry
+version.
 
 ## License
 
