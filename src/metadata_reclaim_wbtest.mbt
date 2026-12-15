@@ -323,10 +323,11 @@ test "deleting a group reclaims descendant metadata and vlen heaps" {
     )
   }
   let raw_free = raw_allocation_free_total(file)
+  let names_raw = file.read_dataset_metadata("/group/names").layout.data_size
   let keep_raw = file.read_dataset_metadata("/group/keep").layout.data_size
   let edited = Hdf5File::parse(file.delete_object("/group"))
   assert_true(!edited.exists("/group"))
-  assert_eq(raw_allocation_free_total(edited), raw_free + keep_raw)
+  assert_eq(raw_allocation_free_total(edited), raw_free + names_raw + keep_raw)
   for section in metadata {
     assert_true(free_sections_contain(edited, section.address, section.size))
   }

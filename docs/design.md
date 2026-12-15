@@ -285,9 +285,11 @@ continuation chunks and replaced dense heaps and v2 B-trees; symbol-table
 conversion releases its local heap, group B-tree and symbol nodes. When object
 deletion makes a subtree unreachable, its object headers, continuations, dense
 storage, symbol tables, chunk indexes and virtual heaps are collected after the
-final hard link is removed. Eligible fixed-width descendant dataset payloads are
-returned to the raw manager when no live reference, variable-length value or
-virtual layout requires the conservative fallback. Global heap collections
+final hard link is removed. Eligible descendant dataset payloads, including
+variable-length data, are returned to the raw manager; surviving same-file
+references protect only the datasets they target, while unknown traversal or
+unreadable live references retain the conservative fallback. External and
+virtual layouts own no reclaimable local raw payload. Global heap collections
 referenced only by removed objects or attributes release their GCOL payloads; a
 collection retained by any surviving object, attribute or fill value is
 preserved. Metadata releases use the persistent metadata manager slot and are
@@ -344,13 +346,15 @@ Chunk-index pages rebuilt by resize use the same transaction: replaced v1/v2
 B-trees are reused or released. Fixed-array and extensible-array records are
 cleared in place, so their structural pages remain live.
 
-Dataset deletion prepares a conservative raw-payload release plan before
-modifying links, then commits it only after every hard alias is removed. It
-returns fixed-width internal contiguous/explicit-index chunk payloads and the
-entire early-allocated dense array of an unfiltered implicit chunk index.
-Reachable reference datatypes in datasets or attributes disable raw-payload
-reclamation; vlen targets, uncertain traversal, other vlen or virtual datasets,
-and filtered implicit indexes are also excluded conservatively. Other reachable
+Dataset deletion prepares a raw-payload release plan before modifying links,
+then commits it only after every hard alias is removed. It returns internal
+contiguous and explicit-index chunk payloads, including variable-length data,
+and the entire early-allocated dense array of an unfiltered implicit chunk
+index. Same-file reference values, fills and attributes are resolved to target
+object addresses; only referenced targets are protected, and external
+references do not protect local storage. Unknown traversal and unreadable live
+references retain the conservative fallback; filtered implicit indexes and
+external datasets contribute no reclaimable local payload. Other reachable
 dataset payloads, including the maximum-grid arrays of live implicit indexes,
 are checked for overlapping raw regions. After the final hard link is removed,
 the metadata of every newly unreachable object is reclaimed, including headers,
@@ -358,7 +362,8 @@ continuations, dense heaps and indexes, symbol tables, chunk indexes and virtual
 heaps. GCOL payloads are reclaimed when no surviving object, attribute or fill
 value references them. Deleting a link alone does not reclaim storage. Deleting
 a group reclaims its unreachable subtree metadata and unshared GCOL payloads,
-but descendant dataset raw payloads are not released by that operation.
+and releases eligible descendant raw payloads under the same precise same-file
+reference rules.
 
 Implicit chunk indexes resize within their bounded maximum dimensions without
 reallocating the reserved maximum-grid span. Shrinking fills discarded elements

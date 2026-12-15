@@ -36,6 +36,11 @@ def verify() -> None:
                                                        **({"chunks": (128,), "compression": "gzip"} if chunked else {}))
                         edits["alias"] = target
                         handle.create_dataset("keep", data=np.arange(64))
+                        handle.create_dataset(
+                            "names",
+                            data=["alpha", "月亮", ""],
+                            dtype=h5py.string_dtype(),
+                        )
                         handle.create_dataset("hole", data=np.arange(16384, dtype="<i4"))
                         handle.create_dataset("tail", data=np.arange(16))
                         del handle["hole"]
@@ -55,6 +60,7 @@ def verify() -> None:
                     edit("delete", source, "/target", output)
                     with h5py.File(output, "r") as handle:
                         assert "target" not in handle and "alias" not in handle["edits"]
+                        assert handle["names"].asstr()[:].tolist() == ["alpha", "月亮", ""]
                         expected = free if references else free + sum(size for _, size in regions)
                         assert handle.id.get_freespace() >= expected
                         free_regions = sections(handle)
@@ -71,6 +77,42 @@ def verify() -> None:
                     with h5py.File(output, "r") as handle:
                         np.testing.assert_array_equal(handle["edits/new"][:], np.arange(512))
                         np.testing.assert_array_equal(handle["keep"][:], np.arange(64))
+        source = temporary / "vlen-source.h5"
+        output = temporary / "vlen-deleted.h5"
+        fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
+        fcpl.set_file_space_strategy(h5py.h5f.FSPACE_STRATEGY_FSM_AGGR, True, 1)
+        fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
+        fapl.set_libver_bounds(h5py.h5f.LIBVER_LATEST, h5py.h5f.LIBVER_LATEST)
+        fid = h5py.h5f.create(bytes(source), h5py.h5f.ACC_TRUNC, fcpl=fcpl, fapl=fapl)
+        with h5py.File(fid) as handle:
+            handle.create_dataset(
+                "names",
+                data=["alpha", "月亮", ""],
+                dtype=h5py.string_dtype(),
+            )
+            handle.create_dataset("keep", data=np.arange(32, dtype="<i4"))
+            handle.create_dataset("hole", data=np.arange(4096, dtype="<i4"))
+            del handle["hole"]
+        with h5py.File(source, "r") as handle:
+            free = handle.id.get_freespace()
+            names_address = handle["names"].id.get_offset()
+            names_size = handle["names"].id.get_storage_size()
+        edit("delete", source, "/names", output)
+        with h5py.File(output, "r") as handle:
+            assert "names" not in handle
+            after = handle.id.get_freespace()
+            assert after > free
+            free_regions = sections(handle)
+            assert sum(size for _, size in free_regions) == after
+            assert any(start <= names_address and
+                       names_address + names_size <= start + length
+                       for start, length in free_regions)
+            np.testing.assert_array_equal(handle["keep"][:], np.arange(32))
+        with h5py.File(output, "r+") as handle:
+            handle.create_dataset("replacement", data=np.arange(64, dtype="<i4"))
+        with h5py.File(output, "r") as handle:
+            np.testing.assert_array_equal(handle["replacement"][:], np.arange(64))
+            np.testing.assert_array_equal(handle["keep"][:], np.arange(32))
         source = temporary / "writer.h5"
         output = temporary / "writer-deleted.h5"
         subprocess.run(["moon", "run", "src/cmd/free_space_demo", "--target", "native",

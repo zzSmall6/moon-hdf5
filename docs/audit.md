@@ -13,10 +13,12 @@ continued writes.
   with metadata across managers. Reuse requires a persistent aggregate raw
   manager; ambiguous live/free or shared payload overlaps are rejected.
 - Chunk patches allocate before releasing replaced payloads and compressed
-  tails. Dataset deletion removes hard aliases before committing conservative
-  fixed-width payload reclamation. Reachable references, vlen data, virtual
-  storage and uncertain traversal disable raw-payload reclamation. Subtree
-  deletion applies the same rule to newly unreachable descendant datasets.
+  tails. Dataset deletion removes hard aliases before committing raw-payload
+  reclamation, including variable-length data. Surviving same-file references
+  protect only the objects they target; external references do not protect
+  local storage. Unknown traversal and unreadable live references disable
+  raw-payload reclamation. Subtree deletion applies the same rule to newly
+  unreachable descendant datasets.
   Metadata rebuilds reuse released continuations and dense heap/index extents in
   the same edit transaction, append only when no extent fits, and return
   unshared global heaps. Explicit whole-file compaction rebuilds only reachable
@@ -50,7 +52,7 @@ This checks the documented operations, not arbitrary libhdf5 mutation.
 ## Reproducible evidence
 
 `H5PY_PYTHON=/path/to/python scripts/release_check.sh` runs interface generation,
-format/compiler/doc/package checks, 645 tests on each of wasm/native, demos and
+format/compiler/doc/package checks, 653 tests on each of wasm/native, demos and
 independent h5py checks. The baseline is h5py 3.13.0/HDF5 1.14.6; CI pins
 MoonBit `0.10.19+bee578715`, with `moonbitlang/x@0.5.7` and
 `moonbitstack/moonzip@0.4.0`.
@@ -487,11 +489,15 @@ addresses before and after the edit. Every newly unreachable subtree object
 contributes its headers, continuations, dense metadata, symbol table, chunk
 indexes and virtual heap. Global heap collections referenced by removed objects
 or attributes are released only when no surviving object, attribute or fill
-value still references them; shared GCOL payloads remain. The conservative
-raw-payload rules now apply to whole subtrees: a deleted group releases eligible
-descendant fixed-width, contiguous and chunked payloads while live references,
-variable-length values, virtual storage or unknown traversal retain the
-conservative fallback.
+value still references them; shared GCOL payloads remain. Same-file reference
+datatypes in datasets, attributes and fills are resolved to target object
+addresses, including legacy object/region references and version-4
+object/region/attribute references; only referenced targets are protected,
+while external references do not protect local objects. Eligible payloads now
+include variable-length datasets, and unrelated vlen/reference/virtual objects
+no longer block reclamation. A deleted group releases eligible descendant
+contiguous and chunked payloads, including vlen storage, while unknown
+traversal or unreadable live references retain the conservative fallback.
 
 Resize applies the same metadata transaction to chunk-index replacement. A
 shrunk v1 or v2 B-tree is encoded at a reused released extent or appended and
@@ -509,12 +515,22 @@ attribute replacement, repeated compact and paged in-place reuse, deleted
 fixed-array/extensible-array/v2 chunk indexes, v1 chunk B-tree extent
 enumeration, group subtree metadata reclamation, variable-length fill
 reachability and vlen attribute deletion.
+Precise same-file reference reachability and vlen payload reclamation add eight
+regressions, extending the suite from 645 to 653 tests per target. They cover
+vlen payload deletion with surviving reference targets, unrelated
+vlen/virtual/reference objects, subtree deletion, version-4 region/object/
+attribute references and reference fills, plus vlen-string shrink chunk
+reclamation.
 `verify_metadata_reclaim.py` independently creates persistent HDF5 1.14.6 files
 with a dense group and a v1 chunk index, deletes them through MoonBit, verifies
 the former object/header and chunk addresses are covered by
 `H5Fget_free_sections`, reconciles `H5Fget_freespace`, and confirms HDF5 can
-continue allocating into the released space. The release check runs this
-interoperability test alongside the native/wasm suites.
+continue allocating into the released space. `verify_deletion_space.py` also
+creates a vlen dataset with HDF5 1.14.6, deletes it through MoonBit, verifies
+its former storage is covered by `H5Fget_free_sections`, and confirms HDF5 can
+allocate into the released space while surviving vlen data stays readable. The
+release check runs these interoperability tests alongside the native/wasm
+suites.
 
 ## Migration and retained boundaries
 

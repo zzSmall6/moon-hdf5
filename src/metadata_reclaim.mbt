@@ -942,6 +942,21 @@ fn Hdf5File::collect_value_heap_refs(
           refs,
           read_uint_at(payload, offset, self.superblock.offset_size, true),
         )
+      } else if datatype.version >= 4 &&
+        (
+          datatype.reference_kind == 2 ||
+          datatype.reference_kind == 3 ||
+          datatype.reference_kind == 4
+        ) &&
+        datatype.size == self.superblock.offset_size + 10 {
+        let kind = read_uint_at(payload, offset, 1, true).to_int()
+        let flags = read_uint_at(payload, offset + 1, 1, true).to_int()
+        if (kind >= 3 && kind <= 4) || (kind == 2 && (flags & 1) != 0) {
+          metadata_add_heap_ref(
+            refs,
+            read_uint_at(payload, offset + 6, self.superblock.offset_size, true),
+          )
+        }
       }
     9 =>
       if datatype.base_types.length() == 1 {

@@ -112,7 +112,7 @@ test "deleting a hard link keeps the target and does not reclaim storage" {
 }
 
 ///|
-test "references and variable-length values protect deleted raw storage" {
+test "vlen payloads are reclaimed while live references protect their targets" {
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(16384)
   writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
@@ -127,12 +127,13 @@ test "references and variable-length values protect deleted raw storage" {
   let file = Hdf5File::parse(writer.encode())
   let free = raw_allocation_free_total(file)
   let metadata_free = metadata_allocation_free_total(file)
+  let names_raw = file.read_dataset_metadata("/names").layout.data_size
   let names = file.resolve("/names")
   let heap_refs : Array[UInt64] = []
   file.object_global_heap_refs(file.object_header_at(names.address), heap_refs)
   assert_true(!heap_refs.is_empty())
   let after_names = Hdf5File::parse(file.delete_object("/names"))
-  assert_eq(raw_allocation_free_total(after_names), free)
+  assert_eq(raw_allocation_free_total(after_names), free + names_raw)
   assert_true(metadata_allocation_free_total(after_names) > metadata_free)
   for address in heap_refs {
     let section = file.global_heap_collection_section(address)
@@ -291,12 +292,13 @@ test "vlen and group deletion reclaim metadata while references protect raw stor
   let file = Hdf5File::parse(writer.encode())
   let free = raw_allocation_free_total(file)
   let metadata_free = metadata_allocation_free_total(file)
+  let names_raw = file.read_dataset_metadata("/group/names").layout.data_size
   let names = file.resolve("/group/names")
   let names_refs : Array[UInt64] = []
   file.object_global_heap_refs(file.object_header_at(names.address), names_refs)
   assert_true(!names_refs.is_empty())
   let after_names = Hdf5File::parse(file.delete_object("/group/names"))
-  assert_eq(raw_allocation_free_total(after_names), free)
+  assert_eq(raw_allocation_free_total(after_names), free + names_raw)
   assert_true(metadata_allocation_free_total(after_names) > metadata_free)
   for address in names_refs {
     let section = file.global_heap_collection_section(address)
@@ -305,7 +307,7 @@ test "vlen and group deletion reclaim metadata while references protect raw stor
     )
   }
   let after_group = Hdf5File::parse(file.delete_object("/group"))
-  assert_eq(raw_allocation_free_total(after_group), free)
+  assert_eq(raw_allocation_free_total(after_group), free + names_raw)
   assert_true(metadata_allocation_free_total(after_group) > metadata_free)
   for address in names_refs {
     let section = file.global_heap_collection_section(address)
@@ -316,6 +318,7 @@ test "vlen and group deletion reclaim metadata while references protect raw stor
   let writer = Hdf5Writer::new()
   writer.set_file_space_reserve(8192)
   writer.add_dataset("/values", [2UL], Int32Values([1, 2]))
+  writer.add_dataset("/other", [2UL], Int32Values([3, 4]))
   writer.add_attribute(
     "/",
     "reference",
@@ -325,9 +328,212 @@ test "vlen and group deletion reclaim metadata while references protect raw stor
   let file = Hdf5File::parse(writer.encode())
   let free = raw_allocation_free_total(file)
   let metadata_free = metadata_allocation_free_total(file)
+  let other_raw = file.read_dataset_metadata("/other").layout.data_size
   let edited = Hdf5File::parse(file.delete_object("/values"))
   assert_eq(raw_allocation_free_total(edited), free)
   assert_true(metadata_allocation_free_total(edited) > metadata_free)
+  let after_other = Hdf5File::parse(file.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other_raw)
+}
+
+///|
+test "unrelated vlen virtual and reference objects do not block raw reclaim" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [32UL], Int32Values(Array::make(32, 3)))
+  writer.add_dataset("/keep", [2UL], Int32Values([4, 5]))
+  writer.add_dataset("/names", [2UL], VariableStringValues(["alpha", "月亮"]))
+  writer.add_dataset("/refs", [1UL], ObjectReferenceValues([Some("/keep")]))
+  writer.add_virtual_dataset(
+    "/virtual",
+    [2UL],
+    Datatype::write_integer(true, 4),
+    [
+      {
+        source_file: ".",
+        source_dataset: "/keep",
+        source_selection: RegionAll,
+        virtual_selection: RegionAll,
+      },
+    ],
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let free = raw_allocation_free_total(file)
+  let target = file.read_dataset_metadata("/target").layout.data_size
+  let names_node = file.resolve("/names")
+  let heap_refs : Array[UInt64] = []
+  file.object_global_heap_refs(
+    file.object_header_at(names_node.address),
+    heap_refs,
+  )
+  assert_true(!heap_refs.is_empty())
+  let edited = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(edited), free + target)
+  assert_true(!edited.exists("/target"))
+  assert_eq(integer_values(edited.read_dataset("/keep")), [4L, 5L])
+  edited.read_dataset("/names") |> ignore
+  edited.read_dataset("/virtual") |> ignore
+  for address in heap_refs {
+    let section = file.global_heap_collection_section(address)
+    assert_true(!free_sections_contain(edited, section.address, section.size))
+  }
+}
+
+///|
+test "subtree deletion protects only referenced descendant raw storage" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(65536)
+  writer.add_group("/tree")
+  writer.add_dataset("/tree/drop", [32UL], Int32Values(Array::make(32, 7)))
+  writer.add_dataset("/tree/kept", [16UL], Int32Values(Array::make(16, 9)))
+  writer.add_dataset(
+    "/refs",
+    [1UL],
+    ObjectReferenceValues([Some("/tree/kept")]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let free = raw_allocation_free_total(file)
+  let metadata_free = metadata_allocation_free_total(file)
+  let drop = file.read_dataset_metadata("/tree/drop").layout
+  let kept = file.read_dataset_metadata("/tree/kept").layout
+  let edited = Hdf5File::parse(file.delete_object("/tree"))
+  assert_true(!edited.exists("/tree"))
+  assert_eq(raw_allocation_free_total(edited), free + drop.data_size)
+  assert_true(metadata_allocation_free_total(edited) > metadata_free)
+  assert_true(!free_sections_contain(edited, kept.data_address, kept.data_size))
+  assert_true(edited.exists("/refs"))
+}
+
+///|
+test "version-4 region reference deletion reclaims raw values and indirect heaps" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(65536)
+  writer.add_dataset("/target", [2UL], Int64Values([1L, 2L]))
+  let region_type = Datatype::write_version4_region_reference()
+  writer.add_dataset(
+    "/refs",
+    [2UL],
+    StructuredValues(region_type, [
+      RegionReference(Some("/target"), RegionAll),
+      RegionReference(None, RegionEmpty),
+    ]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let node = file.resolve("/refs")
+  let heap_refs : Array[UInt64] = []
+  file.object_global_heap_refs(file.object_header_at(node.address), heap_refs)
+  assert_true(!heap_refs.is_empty())
+  let free = raw_allocation_free_total(file)
+  let raw = file.read_dataset_metadata("/refs").layout.data_size
+  let edited = Hdf5File::parse(file.delete_object("/refs"))
+  assert_eq(raw_allocation_free_total(edited), free + raw)
+  for address in heap_refs {
+    let section = file.global_heap_collection_section(address)
+    assert_true(free_sections_contain(edited, section.address, section.size))
+  }
+  assert_eq(integer_values(edited.read_dataset("/target")), [1L, 2L])
+}
+
+///|
+test "version-4 object references protect only targeted raw storage" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_dataset("/other", [2UL], Int32Values([3, 4]))
+  let object_type = Datatype::write_version4_object_reference()
+  writer.add_dataset(
+    "/refs",
+    [2UL],
+    StructuredValues(object_type, [
+      ObjectReference(Some("/target")),
+      ObjectReference(None),
+    ]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let free = raw_allocation_free_total(file)
+  let other = file.read_dataset_metadata("/other").layout.data_size
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  let after_other = Hdf5File::parse(file.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other)
+  assert_eq(integer_values(after_target.read_dataset("/other")), [3L, 4L])
+}
+
+///|
+test "legacy region references protect only targeted raw storage" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_dataset("/other", [2UL], Int32Values([3, 4]))
+  let region_type = Datatype::write_region_reference()
+  writer.add_dataset(
+    "/refs",
+    [1UL],
+    StructuredValues(region_type, [RegionReference(Some("/target"), RegionAll)]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let free = raw_allocation_free_total(file)
+  let other = file.read_dataset_metadata("/other").layout.data_size
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  let after_other = Hdf5File::parse(file.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other)
+  assert_eq(integer_values(after_target.read_dataset("/other")), [3L, 4L])
+}
+
+///|
+test "version-4 attribute references protect targets and release owned heaps" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_attribute("/target", "unit", [], FixedStringValues(["m"], 1))
+  writer.add_dataset("/holder", [1UL], Int32Values([5]))
+  let attribute_type = Datatype::write_version4_attribute_reference()
+  writer.add_attribute(
+    "/holder",
+    "ref",
+    [1UL],
+    StructuredValues(attribute_type, [
+      AttributeReference(Some("/target"), "unit"),
+    ]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let holder = file.resolve("/holder")
+  let heap_refs : Array[UInt64] = []
+  file.object_global_heap_refs(file.object_header_at(holder.address), heap_refs)
+  assert_true(!heap_refs.is_empty())
+  let free = raw_allocation_free_total(file)
+  let target_raw = file.read_dataset_metadata("/target").layout.data_size
+  let holder_raw = file.read_dataset_metadata("/holder").layout.data_size
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  let after_holder = Hdf5File::parse(file.delete_object("/holder"))
+  assert_eq(raw_allocation_free_total(after_holder), free + holder_raw)
+  for address in heap_refs {
+    let section = file.global_heap_collection_section(address)
+    assert_true(
+      free_sections_contain(after_holder, section.address, section.size),
+    )
+  }
+  assert_true(target_raw > 0UL)
+}
+
+///|
+test "reference fill values protect targeted raw storage" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(16384)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_dataset(
+    "/filled",
+    [2UL],
+    ObjectReferenceValues([None, None]),
+    fill_value=ObjectReferenceValues([Some("/target")]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let free = raw_allocation_free_total(file)
+  let edited = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(edited), free)
+  assert_true(!edited.exists("/target"))
 }
 
 ///|

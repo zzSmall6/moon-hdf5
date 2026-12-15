@@ -55,13 +55,299 @@ fn implicit_chunk_slot_record(
 }
 
 ///|
+fn metadata_add_reference_target(
+  targets : Array[UInt64],
+  address : UInt64,
+  offset_size : Int32,
+) -> Unit {
+  if address != 0UL &&
+    address != heap_undefined_address(offset_size) &&
+    !targets.contains(address) {
+    targets.push(address)
+  }
+}
+
+///|
+fn Hdf5File::collect_reference_target_value(
+  self : Hdf5File,
+  datatype : Datatype,
+  payload : Bytes,
+  offset : Int32,
+  targets : Array[UInt64],
+) -> Unit raise Hdf5Error {
+  let offset_size = self.superblock.offset_size
+  let reference = Reader::at(payload, offset).read_bytes(datatype.size)
+  if reference_is_null(reference) {
+    return
+  }
+  if datatype.version >= 4 {
+    guard datatype.size == offset_size + 10 else {
+      raise UnsupportedFeature("version-4 reference has the wrong size")
+    }
+    let (kind, flags, reader) = version4_reference_header(reference)
+    guard kind >= 2 && kind <= 4 else {
+      raise UnsupportedFeature("unsupported version-4 reference kind")
+    }
+    if kind == 2 {
+      if (flags & 1) != 0 {
+        return
+      }
+      let token_size = reader.read_u8().to_int()
+      guard token_size == offset_size else {
+        raise UnsupportedFeature(
+          "version-4 reference token size does not match the file address size",
+        )
+      }
+      metadata_add_reference_target(
+        targets,
+        reader.read_uint_le(token_size),
+        offset_size,
+      )
+    } else {
+      let body = self.version4_reference_body(kind, flags, reader)
+      if body.external_file is Some(_) {
+        return
+      }
+      guard body.token_size == offset_size else {
+        raise UnsupportedFeature(
+          "version-4 reference token size does not match the file address size",
+        )
+      }
+      metadata_add_reference_target(targets, body.token_address, offset_size)
+    }
+    return
+  }
+  match datatype.reference_kind {
+    0 => {
+      guard datatype.size == offset_size else {
+        raise UnsupportedFeature("legacy object reference has the wrong size")
+      }
+      metadata_add_reference_target(
+        targets,
+        Reader::new(reference).read_uint_le(offset_size),
+        offset_size,
+      )
+    }
+    1 => {
+      guard datatype.size == offset_size + 4 else {
+        raise UnsupportedFeature("legacy region reference has the wrong size")
+      }
+      let reader = Reader::new(reference)
+      let heap_address = reader.read_uint_le(offset_size)
+      let object_index = reader.read_u32_le()
+      guard heap_address != 0UL &&
+        heap_address != heap_undefined_address(offset_size) &&
+        object_index > 0U &&
+        object_index <= 0xFFFFU else {
+        raise InvalidField("invalid region-reference heap identifier")
+      }
+      let object = self.read_reference_heap_object(
+        heap_address,
+        object_index.reinterpret_as_int(),
+      )
+      guard object.length() >= offset_size else {
+        raise InvalidField("region-reference heap object is too short")
+      }
+      metadata_add_reference_target(
+        targets,
+        Reader::new(object).read_uint_le(offset_size),
+        offset_size,
+      )
+    }
+    _ => raise UnsupportedFeature("unsupported reference datatype")
+  }
+}
+
+///|
+fn Hdf5File::collect_value_reference_targets(
+  self : Hdf5File,
+  datatype : Datatype,
+  payload : Bytes,
+  offset : Int32,
+  targets : Array[UInt64],
+  depth : Int32,
+) -> Unit raise Hdf5Error {
+  guard depth < 16 else {
+    raise UnsupportedFeature("nested reference value is too deep")
+  }
+  guard offset >= 0 &&
+    datatype.size >= 0 &&
+    offset.to_int64() + datatype.size.to_int64() <= payload.length().to_int64() else {
+    raise InvalidField("reference value lies outside its payload")
+  }
+  match datatype.class {
+    6 =>
+      for compound_member in datatype.compound_members {
+        self.collect_value_reference_targets(
+          compound_member.datatype,
+          payload,
+          offset + compound_member.offset,
+          targets,
+          depth,
+        )
+      }
+    7 => self.collect_reference_target_value(datatype, payload, offset, targets)
+    9 =>
+      if datatype.base_types.length() == 1 {
+        let count = read_uint_at(payload, offset, 4, true)
+        if count > 0UL {
+          guard count <= 0x7FFFFFFFUL else {
+            raise InvalidField("variable-length reference value is too large")
+          }
+          let base = datatype.base_types[0]
+          if datatype_contains_vlen(base) || datatype_contains_reference(base) {
+            guard base.size > 0 else {
+              raise InvalidField("variable-length base type has zero size")
+            }
+            let offset_size = self.superblock.offset_size
+            let heap_address = read_uint_at(
+              payload,
+              offset + 4,
+              offset_size,
+              true,
+            )
+            let object_index = read_uint_at(
+              payload,
+              offset + 4 + offset_size,
+              4,
+              true,
+            )
+            guard object_index <= 0x7FFFFFFFUL else {
+              raise InvalidField("global heap object index is too large")
+            }
+            let object = self.read_reference_heap_object(
+              heap_address,
+              object_index.to_int(),
+            )
+            for index in 0..<count.to_int() {
+              self.collect_value_reference_targets(
+                base,
+                object,
+                index * base.size,
+                targets,
+                depth + 1,
+              )
+            }
+          }
+        }
+      }
+    10 =>
+      if datatype.base_types.length() == 1 {
+        let base = datatype.base_types[0]
+        let mut count = 1L
+        for dimension in datatype.array_dimensions {
+          guard dimension <= 0x7FFFFFFFUL &&
+            count <= 0x7FFFFFFFL / dimension.reinterpret_as_int64() else {
+            raise InvalidField("array datatype element count is too large")
+          }
+          count = count * dimension.reinterpret_as_int64()
+        }
+        guard base.size > 0 else {
+          raise InvalidField("array base type has zero size")
+        }
+        for index in 0..<count.to_int() {
+          self.collect_value_reference_targets(
+            base,
+            payload,
+            offset + index * base.size,
+            targets,
+            depth + 1,
+          )
+        }
+      }
+    _ => ()
+  }
+}
+
+///|
+/// Collects same-file object addresses used by reference values, fills and
+/// attributes of every reachable object. External references do not protect
+/// local storage.
+fn Hdf5File::reachable_reference_targets(
+  self : Hdf5File,
+) -> Array[UInt64] raise Hdf5Error {
+  let targets : Array[UInt64] = []
+  for address in self.reachable_object_addresses() {
+    let header = self.object_header_at(address)
+    if object_kind(header) == Dataset {
+      let metadata = read_dataset_metadata(
+        header,
+        self.superblock.offset_size,
+        self.superblock.length_size,
+      )
+      if datatype_contains_reference(metadata.datatype) {
+        let payload = read_dataset_payload(
+          self.bytes,
+          header,
+          metadata,
+          self.superblock.offset_size,
+          self.superblock.length_size,
+          self.superblock.base_address,
+          custom_filters=self.custom_filters,
+        )
+        let count = metadata.dataspace.element_count()
+        guard count >= 0L && count <= 0x7FFFFFFFL else {
+          raise InvalidField("dataset element count is too large")
+        }
+        for index in 0..<count.to_int() {
+          self.collect_value_reference_targets(
+            metadata.datatype,
+            payload,
+            index * metadata.datatype.size,
+            targets,
+            0,
+          )
+        }
+        let (_enabled, fill) = dataset_fill_value_info(
+          header,
+          metadata.datatype,
+        )
+        if fill.length() > 0 {
+          self.collect_value_reference_targets(
+            metadata.datatype,
+            fill,
+            0,
+            targets,
+            0,
+          )
+        }
+      }
+    }
+    for attribute in self.editable_attributes(header) {
+      let fields = parse_attribute_fields(
+        attribute.data,
+        b'\x00',
+        self.superblock.length_size,
+        shared_messages=Some(self.shared_messages),
+      )
+      if !datatype_contains_reference(fields.datatype) {
+        continue
+      }
+      let count = fields.dataspace.element_count()
+      guard count >= 0L && count <= 0x7FFFFFFFL else {
+        raise InvalidField("attribute element count is too large")
+      }
+      for index in 0..<count.to_int() {
+        self.collect_value_reference_targets(
+          fields.datatype,
+          fields.value_data,
+          index * fields.datatype.size,
+          targets,
+          0,
+        )
+      }
+    }
+  }
+  targets
+}
+
+///|
 fn Hdf5File::deletion_raw_sections(
   self : Hdf5File,
   header : ObjectHeader,
   metadata : DatasetMetadata,
 ) -> Array[Hdf5FreeSection] raise Hdf5Error {
-  if datatype_contains_vlen(metadata.datatype) ||
-    header.first(msg_external_data_files) is Some(_) {
+  if header.first(msg_external_data_files) is Some(_) {
     return []
   }
   let absent = btree_v1_undefined_address(self.superblock.offset_size)
@@ -169,6 +455,7 @@ fn Hdf5File::prepare_deleted_storage(
   let nodes = self.walk()
   let paths = ["/"]
   let addresses = [self.root_address()]
+  let mut has_references = false
   for node in nodes {
     if node.kind == Unknown {
       return None
@@ -181,7 +468,7 @@ fn Hdf5File::prepare_deleted_storage(
   for path in paths {
     for attribute in self.attributes(path) {
       if datatype_contains_reference(attribute.datatype) {
-        return None
+        has_references = true
       }
     }
     let node = self.resolve(path)
@@ -189,13 +476,9 @@ fn Hdf5File::prepare_deleted_storage(
       let other_header = self.object_header_at(node.address)
       let other = self.read_dataset_metadata(path)
       if datatype_contains_reference(other.datatype) {
-        return None
+        has_references = true
       }
       if node.address != target.address {
-        if datatype_contains_vlen(other.datatype) ||
-          other.layout.kind() == Virtual {
-          return None
-        }
         let live = self.deletion_raw_sections(other_header, other)
         guard !live.any(region => {
           released.any(section => {
@@ -206,6 +489,12 @@ fn Hdf5File::prepare_deleted_storage(
           raise InvalidField("deleted dataset storage overlaps another dataset")
         }
       }
+    }
+  }
+  if has_references {
+    let targets = self.reachable_reference_targets() catch { _ => return None }
+    if targets.contains(target.address) {
+      return None
     }
   }
   space_validate_regions(released)
@@ -231,10 +520,11 @@ fn Hdf5File::prepare_deleted_storage(
 
 ///|
 /// Collects raw payload extents owned by datasets that were reachable in
-/// `self` but are no longer reachable from `final_file`. The same conservative
-/// guards used for single-dataset deletion apply: reachable references, live
-/// variable-length datasets, virtual layouts and unknown traversal block raw
-/// reclamation. A live dataset must not overlap a released extent.
+/// `self` but are no longer reachable from `final_file`. Surviving same-file
+/// references protect only the datasets they target; unrelated variable-length,
+/// reference and virtual objects no longer block reclamation. Unknown traversal
+/// and unreadable live references retain the conservative fallback. A live
+/// dataset must not overlap a released extent.
 fn Hdf5File::unreachable_deleted_raw_sections(
   self : Hdf5File,
   final_file : Hdf5File,
@@ -255,6 +545,7 @@ fn Hdf5File::unreachable_deleted_raw_sections(
     return []
   }
   let paths = ["/"]
+  let mut has_references = false
   for node in final_file.walk() {
     if node.kind == Unknown {
       return []
@@ -268,22 +559,30 @@ fn Hdf5File::unreachable_deleted_raw_sections(
         final_file.superblock.offset_size,
         final_file.superblock.length_size,
       )
-      if datatype_contains_reference(metadata.datatype) ||
-        datatype_contains_vlen(metadata.datatype) ||
-        metadata.layout.kind() == Virtual {
-        return []
+      if datatype_contains_reference(metadata.datatype) {
+        has_references = true
       }
     }
   }
   for path in paths {
     for attribute in final_file.attributes(path) {
       if datatype_contains_reference(attribute.datatype) {
-        return []
+        has_references = true
       }
     }
   }
+  let referenced_targets = if has_references {
+    final_file.reachable_reference_targets() catch {
+      _ => return []
+    }
+  } else {
+    []
+  }
   let released : Array[Hdf5FreeSection] = []
   for address in dead_addresses {
+    if referenced_targets.contains(address) {
+      continue
+    }
     let header = self.object_header_at(address)
     if object_kind(header) != Dataset {
       continue
@@ -293,9 +592,6 @@ fn Hdf5File::unreachable_deleted_raw_sections(
       self.superblock.offset_size,
       self.superblock.length_size,
     )
-    if datatype_contains_reference(metadata.datatype) {
-      return []
-    }
     metadata_add_regions(released, self.deletion_raw_sections(header, metadata))
   }
   if released.is_empty() {

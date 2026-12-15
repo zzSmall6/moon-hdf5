@@ -66,10 +66,10 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   When no raw-data manager exists, relocation appends aligned payloads and
   installs a manager for the previous storage.
   Chunk patches reuse free regions and return replaced bytes or shrink tails.
-  Object deletion reclaims eligible fixed-width dataset payloads conservatively,
-  including unfiltered implicit maximum-grid spans. Implicit datasets also
-  relocate, resize and append within their bounded maximum extents;
-  reference-bearing files and vlen data retain storage.
+  Object deletion reclaims eligible dataset payloads, including variable-length
+  data and unfiltered implicit maximum-grid spans; surviving same-file
+  references protect only the objects they target. Implicit datasets also
+  relocate, resize and append within their bounded maximum extents.
   Shrinking clears removed values, prunes chunk indexes and can return removed
   payloads, processing partial boundary chunks individually;
   standalone variable-length strings, sequences and all documented reference
@@ -93,9 +93,11 @@ In-place edits reuse released metadata when it fits and otherwise append
 storage; superseded metadata is returned to a persistent metadata free-space
 manager, and vlen/reference global heaps are released when no surviving object
 still references them. Files are not shrunk. Group deletion reclaims eligible
-descendant fixed-width payloads when reachability is unambiguous; live
-references, variable-length data and virtual storage retain the conservative
-fallback. Rebuilt v1/v2 chunk-B-tree metadata is reused or freed, while
+descendant dataset payloads, including variable-length storage; same-file
+references protect only their targets. External and virtual layouts contribute
+no reclaimable local payload, while unknown traversal and unreadable live
+references retain the conservative fallback. Rebuilt v1/v2 chunk-B-tree
+metadata is reused or freed, while
 fixed/extensible-array structural pages can remain, so call `compact()` when a
 fresh image is required. Compaction requires the supported
 value/filter/reference subset. `compact_to` supports bytes- or source-backed
@@ -119,7 +121,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-645 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+653 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The GitHub [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry version.
 

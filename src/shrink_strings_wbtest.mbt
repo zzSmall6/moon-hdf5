@@ -84,6 +84,40 @@ test "resize releases superseded global heap collections" {
 }
 
 ///|
+test "vlen string shrink reclaims fully discarded chunks" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(65536)
+  let values = Array::makei(16, index => "value-" + index.to_string())
+  writer.add_extensible_dataset(
+    "/data",
+    [4UL, 4UL],
+    [None, None],
+    [2U, 2U],
+    VariableStringValues(values),
+    fill_value=VariableStringValues([""]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let removed = relocation_chunk_records(file, "/data").filter(record => {
+    record.offsets[0] >= 2UL
+  })
+  assert_eq(removed.length(), 2)
+  let mut removed_size = 0UL
+  for record in removed {
+    removed_size = removed_size + record.size
+  }
+  let free = raw_allocation_free_total(file)
+  let shrunk = Hdf5File::parse(file.resize_dataset("/data", [2UL, 4UL]))
+  assert_eq(raw_allocation_free_total(shrunk), free + removed_size)
+  for record in removed {
+    assert_true(free_sections_contain(shrunk, record.address, record.size))
+  }
+  assert_eq(
+    resize_test_strings(shrunk.read_dataset("/data")),
+    Array::makei(8, index => "value-" + index.to_string()),
+  )
+}
+
+///|
 test "mixed string resize and repeated partial shrink preserve only retained values" {
   let writer = Hdf5Writer::new()
   writer.add_extensible_dataset(

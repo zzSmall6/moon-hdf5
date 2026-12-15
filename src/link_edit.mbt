@@ -824,12 +824,13 @@ pub fn Hdf5File::delete_link(
 /// is returned to the persistent metadata free-space manager, including object
 /// headers/continuations, dense heaps and indexes, symbol tables, chunk indexes
 /// and virtual heaps. Global heap collections are released when no surviving
-/// object, attribute or fill references them. Eligible fixed-width target
-/// dataset payloads are returned to a persistent aggregate raw manager when no
-/// reachable reference datatype is present. Deleting a group applies the same
-/// reachability check to newly unreachable descendant datasets. Live
-/// references, variable-length or virtual storage and unknown traversal retain
-/// the conservative fallback. Deleting a link alone does not reclaim storage.
+/// object, attribute or fill references them. Eligible dataset payloads,
+/// including variable-length data, are returned to a persistent aggregate raw
+/// manager. Same-file references protect only the objects they target; external
+/// references do not protect local storage. Unknown traversal and unreadable
+/// live references retain the conservative fallback. Deleting a group applies
+/// the same reachability and reference rules to newly unreachable descendant
+/// datasets. Deleting a link alone does not reclaim storage.
 pub fn Hdf5File::delete_object(
   self : Hdf5File,
   path : String,
