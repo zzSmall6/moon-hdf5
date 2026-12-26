@@ -282,17 +282,18 @@ value allocation or editing arithmetic.
 Ordinary reads, the writer, iterators and `compact_to` keep value buffers
 bounded by block or chunk size. The following paths remain resident or scale
 with logical structure: complete file images in `Bytes` editors, per-chunk
-scratch tables for chunked patches (sized by the logical chunk grid, not only
-stored chunks), whole-payload scans for variable-length/reference reachability,
-attribute values, layout/index metadata, and decoded heap batches during
-heavily nested variable-length/reference shrinking. Sparse 16 GB logical
-extents are tested under a 1 GB process address-space limit, but file images
-and index records are still in memory.
+scratch tables for chunked patches (sparse index bookkeeping, but payloads and
+grid traversal follow dataset shape), non-chunked/fallback whole-payload scans
+for variable-length/reference reachability, attribute values, layout/index
+metadata, and decoded heap batches during heavily nested variable-length/reference
+shrinking. Chunked variable-length/reference reachability scans decode one chunk
+at a time. Sparse 16 GB logical extents are tested under a 1 GB process
+address-space limit, but file images and index records are still in memory.
 
 ## Verification
 
 Tests run on wasm and native against committed h5py/hdf5storage fixtures.
 `scripts/release_check.sh` adds interface/format/documentation/package checks,
-writer/editor demos, 654 tests per target and independent h5py 3.13.0/HDF5
+writer/editor demos, 656 tests per target and independent h5py 3.13.0/HDF5
 1.14.6 interoperability. See [audit.md](audit.md) for the evidence matrix and
 [testdata/README.md](../testdata/README.md) for fixture provenance.

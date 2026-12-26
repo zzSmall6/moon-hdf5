@@ -611,3 +611,37 @@ test "paged deletion coalesces chunk pages and promotes completed pages" {
   let reopened = Hdf5File::parse(after_keep.add_group("/edits", "new"))
   assert_true(reopened.exists("/edits/new"))
 }
+
+///|
+test "chunked reference reachability scans sparse chunks" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_dataset("/other", [2UL], Int32Values([3, 4]))
+  let object_type = Datatype::write_version4_object_reference()
+  writer.add_extensible_dataset(
+    "/refs",
+    [5UL],
+    [None],
+    [2U],
+    StructuredValues(object_type, [
+      ObjectReference(None),
+      ObjectReference(None),
+      ObjectReference(None),
+      ObjectReference(None),
+      ObjectReference(Some("/target")),
+    ]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  assert_true(
+    file.read_dataset_metadata("/refs").layout.chunk_index is ExtensibleArray(_),
+  )
+  let free = raw_allocation_free_total(file)
+  let other = file.read_dataset_metadata("/other").layout.data_size
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_true(after_target.exists("/refs"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  let after_other = Hdf5File::parse(after_target.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other)
+  assert_true(!after_other.exists("/other"))
+}

@@ -2078,6 +2078,14 @@ fn Hdf5File::patch_chunked_dataset_data(
 }
 
 ///|
+priv struct PatchedChunkIndexEntry {
+  linear : Int32
+  address : UInt64
+  size : UInt64
+  mask : UInt32
+}
+
+///|
 fn Hdf5File::patch_chunked_dataset_data_impl(
   self : Hdf5File,
   header : ObjectHeader,
@@ -2859,18 +2867,10 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
   for record in extensible_index_records {
     all_records.push(record)
   }
-  let record_for_chunk : Array[RawChunkRecord?] = Array::make(
-    total_chunks.to_int(),
-    None,
+  let record_for_chunk : @hashmap.HashMap[Int32, RawChunkRecord] = @hashmap.HashMap([],
   )
-  let v1_present = Array::make(total_chunks.to_int(), false)
-  let v1_addresses = Array::make(total_chunks.to_int(), undefined)
-  let v1_sizes = Array::make(total_chunks.to_int(), 0UL)
-  let v1_masks = Array::make(total_chunks.to_int(), 0U)
-  let v2_present = Array::make(total_chunks.to_int(), false)
-  let v2_addresses = Array::make(total_chunks.to_int(), undefined)
-  let v2_sizes = Array::make(total_chunks.to_int(), 0UL)
-  let v2_masks = Array::make(total_chunks.to_int(), 0U)
+  let index_entries : @hashmap.HashMap[Int32, PatchedChunkIndexEntry] = @hashmap.HashMap([],
+  )
   for record in all_records {
     guard record.offsets.length() == rank else {
       raise InvalidField("chunk record rank does not match the dataspace rank")
@@ -2889,20 +2889,21 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
       chunk_linear = chunk_linear * grid[axis] +
         coordinate.reinterpret_as_int64()
     }
-    guard record_for_chunk[chunk_linear.to_int()] is None else {
+    guard chunk_linear >= 0L && chunk_linear <= 0x7FFFFFFFL else {
+      raise InvalidField("chunk linear index is too large")
+    }
+    let chunk_index = chunk_linear.to_int()
+    guard record_for_chunk.get(chunk_index) is None else {
       raise InvalidField("duplicate chunk record")
     }
-    record_for_chunk[chunk_linear.to_int()] = Some(record)
-    if is_btree_v1 {
-      v1_present[chunk_linear.to_int()] = true
-      v1_addresses[chunk_linear.to_int()] = record.address
-      v1_sizes[chunk_linear.to_int()] = record.size
-      v1_masks[chunk_linear.to_int()] = record.mask
-    } else if is_btree_v2 {
-      v2_present[chunk_linear.to_int()] = true
-      v2_addresses[chunk_linear.to_int()] = record.address
-      v2_sizes[chunk_linear.to_int()] = record.size
-      v2_masks[chunk_linear.to_int()] = record.mask
+    record_for_chunk.set(chunk_index, record)
+    if is_btree_v1 || is_btree_v2 {
+      index_entries.set(chunk_index, {
+        linear: chunk_index,
+        address: record.address,
+        size: record.size,
+        mask: record.mask,
+      })
     }
   }
   let tail = @buffer.Buffer::Buffer()
@@ -2922,7 +2923,7 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
       remaining = remaining / grid[axis]
       offsets[axis] = (coordinate * chunk_widths[axis]).reinterpret_as_uint64()
     }
-    match record_for_chunk[chunk_linear] {
+    match record_for_chunk.get(chunk_linear) {
       Some(record) => {
         let filtered = filters.length() > 0
         if !filtered {
@@ -3250,14 +3251,13 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
                 checksum_offsets.push(record.metadata_checksum_offset)
               }
             }
-            if is_btree_v1 {
-              v1_addresses[chunk_linear] = final_address
-              v1_sizes[chunk_linear] = encoded.length().to_uint64()
-              v1_masks[chunk_linear] = effective_mask
-            } else if is_btree_v2 {
-              v2_addresses[chunk_linear] = final_address
-              v2_sizes[chunk_linear] = encoded.length().to_uint64()
-              v2_masks[chunk_linear] = effective_mask
+            if is_btree_v1 || is_btree_v2 {
+              index_entries.set(chunk_linear, {
+                linear: chunk_linear,
+                address: final_address,
+                size: encoded.length().to_uint64(),
+                mask: effective_mask,
+              })
             }
           } else {
             for byte_index in 0..<chunk_size {
@@ -3291,17 +3291,15 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
               new_offset,
               self.superblock.base_address,
             )
+            index_entries.set(chunk_linear, {
+              linear: chunk_linear,
+              address: new_address,
+              size: encoded.length().to_uint64(),
+              mask: effective_mask,
+            })
             if is_btree_v1 {
-              v1_present[chunk_linear] = true
-              v1_addresses[chunk_linear] = new_address
-              v1_sizes[chunk_linear] = encoded.length().to_uint64()
-              v1_masks[chunk_linear] = effective_mask
               rebuild_v1_tree = true
             } else {
-              v2_present[chunk_linear] = true
-              v2_addresses[chunk_linear] = new_address
-              v2_sizes[chunk_linear] = encoded.length().to_uint64()
-              v2_masks[chunk_linear] = effective_mask
               rebuild_v2_tree = true
             }
             relocated = true
@@ -3346,18 +3344,25 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
       checksum_offsets[region] - index_start,
     )
   }
+  let sorted_index_entries : Array[PatchedChunkIndexEntry] = []
+  if is_btree_v1 || is_btree_v2 {
+    for entry in index_entries.values() {
+      sorted_index_entries.push(entry)
+    }
+    sorted_index_entries.sort_by(fn(left, right) {
+      left.linear.compare(right.linear)
+    })
+  }
   if is_btree_v1 && rebuild_v1_tree {
     let capacity = self.btree_v1_k() * 2
     let tree_records : Array[BTreeV1ChunkRecord] = []
-    for chunk_linear in 0..<total_chunks.to_int() {
-      if v1_present[chunk_linear] {
-        tree_records.push({
-          address: v1_addresses[chunk_linear],
-          size: v1_sizes[chunk_linear],
-          mask: v1_masks[chunk_linear],
-          offsets: btree_v1_chunk_offsets(chunk_linear, grid, chunk_widths),
-        })
-      }
+    for entry in sorted_index_entries {
+      tree_records.push({
+        address: entry.address,
+        size: entry.size,
+        mask: entry.mask,
+        offsets: btree_v1_chunk_offsets(entry.linear, grid, chunk_widths),
+      })
     }
     let tree_start_offset = next_aligned_tail_start(
       tail_base,
@@ -3417,9 +3422,9 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
     }
     let filtered = filters.length() > 0
     let mut maximum_stored = 0UL
-    for chunk_linear in 0..<total_chunks.to_int() {
-      if v2_present[chunk_linear] && v2_sizes[chunk_linear] > maximum_stored {
-        maximum_stored = v2_sizes[chunk_linear]
+    for entry in sorted_index_entries {
+      if entry.size > maximum_stored {
+        maximum_stored = entry.size
       }
     }
     let size_width = if filtered {
@@ -3431,21 +3436,19 @@ fn Hdf5File::patch_chunked_dataset_data_impl(
       (if filtered { size_width + 4 } else { 0 }) +
       8 * rank
     let encoded_records : Array[Bytes] = []
-    for chunk_linear in 0..<total_chunks.to_int() {
-      if v2_present[chunk_linear] {
-        let coordinates = btree_v2_coordinates(chunk_linear, grid)
-        encoded_records.push(
-          encode_btree_v2_chunk_record(
-            v2_addresses[chunk_linear],
-            v2_sizes[chunk_linear],
-            v2_masks[chunk_linear],
-            coordinates,
-            filtered,
-            size_width,
-            self.superblock.offset_size,
-          ),
-        )
-      }
+    for entry in sorted_index_entries {
+      let coordinates = btree_v2_coordinates(entry.linear, grid)
+      encoded_records.push(
+        encode_btree_v2_chunk_record(
+          entry.address,
+          entry.size,
+          entry.mask,
+          coordinates,
+          filtered,
+          size_width,
+          self.superblock.offset_size,
+        ),
+      )
     }
     let tree_start_offset = next_aligned_tail_start(
       tail_base,

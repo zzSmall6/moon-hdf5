@@ -6,7 +6,7 @@ Runs on wasm and native without a native HDF5 dependency.
 ## Install
 
 ```sh
-moon add Zz04321/moon-hdf5@0.4.4
+moon add Zz04321/moon-hdf5@0.5.0
 moon update
 ```
 
@@ -71,13 +71,14 @@ when a fresh image is required. Compaction requires the supported
 value/filter/reference subset.
 
 Single dataset/selection results and ordinary writer inputs remain resident;
-iterators and source callbacks bound value buffers. Editing sparse chunked
-datasets allocates scratch tables proportional to the logical chunk grid, and
-variable-length/reference reachability scans can materialize one dataset payload
-at a time. Variable-length streaming still plans global heaps. External files
-and custom filters require caller registration. Exact format, conversion and
-memory limits are in the compatibility matrix; malformed-input detection is not
-exhaustive.
+iterators and source callbacks bound value buffers. Chunk-patch index bookkeeping
+scales with stored or updated chunks, while patched payloads and logical-grid
+traversal still follow the dataset shape. Chunked variable-length/reference
+reachability scans decode one chunk at a time; contiguous, compact and fallback
+scans can materialize one dataset payload at a time. Variable-length streaming
+still plans global heaps. External files and custom filters require caller
+registration. Exact format, conversion and memory limits are in the compatibility
+matrix; malformed-input detection is not exhaustive.
 
 ## CLI and Development
 
@@ -90,7 +91,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-654 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+656 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry
 version.

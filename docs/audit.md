@@ -1,4 +1,4 @@
-# Code audit — 0.4.4
+# Code audit — 0.5.0
 
 This document records the current audit of the documented HDF5 1.14.6
 common-file subset. [compatibility.md](compatibility.md) defines the delivery
@@ -9,7 +9,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 - Targets: wasm and native.
 - Interoperability baseline: h5py 3.13.0 with HDF5 1.14.6.
 - Release gate: `scripts/release_check.sh`.
-- Verification baseline: 654 tests per target, writer/editor demos and
+- Verification baseline: 656 tests per target, writer/editor demos and
   independent h5py checks.
 
 ## Verified safety controls
@@ -55,18 +55,15 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 
 ### Known boundaries and residual risks
 
-- **Chunk-grid scratch memory.** `patch_chunked_dataset_data_impl` builds dense
-  per-chunk tables (`record`, present, address, size and mask arrays) sized by
-  the logical chunk count. The count is capped at `0x7FFFFFFF`, but a sparse
-  high-rank grid with few stored chunks can still request large memory.
-  Replacing these tables with sparse maps is a future optimization, not a
-  correctness requirement for the verified fixtures.
-- **Reference reachability scans.** `reachable_global_heap_refs` and
-  `reachable_reference_targets` walk every reachable object and call
-  `read_dataset_payload` for variable-length or reference-bearing datasets.
-  These scans can materialize one whole dataset payload at a time, which is
-  required by the current descriptor walk and is more memory-intensive than
-  ordinary iterator or compaction reads.
+- **Chunk-grid traversal memory.** Chunk-patch index bookkeeping is sparse and
+  scales with stored or updated chunk records, but the logical payload and
+  chunk-grid traversal remain proportional to dataset shape. A high-rank dataset
+  with many missing chunks still needs payload-sized memory and grid-sized time.
+- **Reference reachability scans.** For bytes-backed chunked datasets,
+  `reachable_global_heap_refs` and `reachable_reference_targets` decode and inspect
+  one chunk at a time. Contiguous or compact layouts and source/external/virtual
+  fallback paths still call `read_dataset_payload` and can materialize one whole
+  dataset payload.
 - **Structural retention.** In-place edits reclaim replaced v1/v2 chunk-B-tree
   metadata and document-owned continuations/dense storage, but
   fixed/extensible-array structural pages, shared heap collections and
@@ -81,7 +78,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 
 ## Evidence
 
-- `scripts/release_check.sh` runs interface/format checks, 654 tests on wasm and
+- `scripts/release_check.sh` runs interface/format checks, 656 tests on wasm and
   native, documentation/package checks, demos and independent h5py verification.
 - Space and reclamation: `verify_free_space.py`,
   `verify_free_space_manager_creation.py`, `verify_space_reuse.py`,
@@ -111,7 +108,6 @@ rewritten through h5py 3.13.0/HDF5 1.14.6.
 
 ## Release posture
 
-The package release remains 0.4.4. Passing this audit establishes readiness for
+The package release is 0.5.0. Passing this audit establishes readiness for
 the documented subset, not complete libhdf5 equivalence. Registry version
-changes, tags and MoonCakes publication remain separate release actions and
-require an explicit release request.
+changes, tags and MoonCakes publication remain separate release actions.

@@ -1048,27 +1048,38 @@ fn Hdf5File::object_global_heap_refs(
     )
     if datatype_contains_vlen(metadata.datatype) ||
       datatype_contains_reference(metadata.datatype) {
-      let payload = read_dataset_payload(
-        self.bytes,
-        header,
-        metadata,
-        self.superblock.offset_size,
-        self.superblock.length_size,
-        self.superblock.base_address,
-        custom_filters=self.custom_filters,
-      )
-      let count = metadata.dataspace.element_count()
-      guard count >= 0L && count <= 0x7FFFFFFFL else {
-        raise InvalidField("dataset element count is too large")
-      }
-      for index in 0..<count.to_int() {
+      let visit = fn(payload : Bytes, offset : Int32) -> Unit raise Hdf5Error {
         self.collect_value_heap_refs(
           metadata.datatype,
           payload,
-          index * metadata.datatype.size,
+          offset,
           refs,
           0,
         )
+      }
+      if !self.stream_chunked_dataset_elements(header, metadata, visit) {
+        let payload = read_dataset_payload(
+          self.bytes,
+          header,
+          metadata,
+          self.superblock.offset_size,
+          self.superblock.length_size,
+          self.superblock.base_address,
+          custom_filters=self.custom_filters,
+        )
+        let count = metadata.dataspace.element_count()
+        guard count >= 0L && count <= 0x7FFFFFFFL else {
+          raise InvalidField("dataset element count is too large")
+        }
+        for index in 0..<count.to_int() {
+          self.collect_value_heap_refs(
+            metadata.datatype,
+            payload,
+            index * metadata.datatype.size,
+            refs,
+            0,
+          )
+        }
       }
     }
     if datatype_contains_vlen(metadata.datatype) ||
@@ -1104,6 +1115,87 @@ fn Hdf5File::object_global_heap_refs(
       )
     }
   }
+}
+
+///|
+/// Streams logical elements of a bytes-backed chunked dataset one decoded chunk
+/// at a time. Returns `false` when the layout or storage must use the generic
+/// payload path.
+fn Hdf5File::stream_chunked_dataset_elements(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  visit : (Bytes, Int32) -> Unit raise Hdf5Error,
+) -> Bool raise Hdf5Error {
+  let layout = metadata.layout
+  if layout.layout_class != 2 ||
+    self.source is Some(_) ||
+    header.first(msg_external_data_files) is Some(_) {
+    return false
+  }
+  let dataspace = metadata.dataspace
+  guard dataspace.kind == Simple &&
+    dataspace.dimensions.length() > 0 &&
+    layout.chunk_dimensions.length() == dataspace.dimensions.length() else {
+    raise InvalidField("chunked dataset layout does not match its dataspace")
+  }
+  let datatype = metadata.datatype
+  guard datatype.size > 0 else { raise InvalidField("invalid datatype size") }
+  let filters = match header.first(msg_filter_pipeline) {
+    Some(message) => parse_filters(message, custom_filters=self.custom_filters)
+    None => []
+  }
+  let chunk_size = chunk_byte_size(layout.chunk_dimensions, datatype.size)
+  let chunk_widths = layout.chunk_dimensions.map(width => width.to_int64())
+  let chunk_elements = product(chunk_widths)
+  let rank = chunk_widths.length()
+  let undefined = btree_v1_undefined_address(self.superblock.offset_size)
+  let records = collect_raw_chunk_records(
+    self.bytes,
+    layout,
+    dataspace,
+    datatype,
+    filters,
+    self.superblock.offset_size,
+    self.superblock.length_size,
+    self.superblock.base_address,
+  )
+  for record in records {
+    if record.address == undefined {
+      continue
+    }
+    guard record.offsets.length() == rank else {
+      raise InvalidField("chunk record rank does not match the dataset rank")
+    }
+    let decoded = read_filtered_chunk(
+      self.bytes,
+      record.address,
+      self.superblock.base_address,
+      record.size,
+      filters,
+      record.mask,
+      datatype.size,
+      chunk_size,
+    )
+    for chunk_element in 0..<chunk_elements.to_int() {
+      let mut remaining = chunk_element.to_int64()
+      let mut axis = rank
+      let mut inside = true
+      while axis > 0 {
+        axis = axis - 1
+        let coordinate = remaining % chunk_widths[axis]
+        remaining = remaining / chunk_widths[axis]
+        let global = record.offsets[axis] + coordinate.reinterpret_as_uint64()
+        if global >= dataspace.dimensions[axis] {
+          inside = false
+        }
+      }
+      if inside {
+        visit(decoded, chunk_element * datatype.size)
+      }
+    }
+  }
+  true
 }
 
 ///|

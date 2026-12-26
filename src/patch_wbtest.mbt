@@ -848,6 +848,39 @@ test "v2 sparse patches rebuild empty and internal B-tree levels" {
 }
 
 ///|
+test "sparse multidimensional patches rebuild ordered v2 chunk indexes" {
+  let writer = Hdf5Writer::new()
+  let values = Array::make(64, 0)
+  values[0] = 3
+  values[63] = 7
+  writer.add_extensible_dataset(
+    "/sparse3d",
+    [4UL, 4UL, 4UL],
+    [None, None, None],
+    [2U, 2U, 2U],
+    Int32Values(values),
+    fill_value=Int32Values([0]),
+  )
+  let file = Hdf5File::parse(writer.encode())
+  assert_true(
+    file.read_dataset_metadata("/sparse3d").layout.chunk_index is BTreeV2(_),
+  )
+  let expected = Array::make(64, 0)
+  expected[0] = 11
+  expected[63] = 22
+  let patched = Hdf5File::parse(
+    file.patch_dataset_values("/sparse3d", Int32Values(expected)),
+  )
+  assert_true(
+    patched.read_dataset_metadata("/sparse3d").layout.chunk_index is BTreeV2(_),
+  )
+  assert_eq(
+    integer_values(patched.read_dataset("/sparse3d")),
+    expected.map(value => value.to_int64()),
+  )
+}
+
+///|
 test "filtered patches cover fixed and extensible arrays including pages" {
   let fixed = Hdf5File::parse(@fs.read_file_to_bytes("testdata/fixed_array.h5"))
   let fixed_expected = patch_int32_sequence(35, 100, 1)

@@ -276,27 +276,41 @@ fn Hdf5File::reachable_reference_targets(
         self.superblock.length_size,
       )
       if datatype_contains_reference(metadata.datatype) {
-        let payload = read_dataset_payload(
-          self.bytes,
-          header,
-          metadata,
-          self.superblock.offset_size,
-          self.superblock.length_size,
-          self.superblock.base_address,
-          custom_filters=self.custom_filters,
-        )
-        let count = metadata.dataspace.element_count()
-        guard count >= 0L && count <= 0x7FFFFFFFL else {
-          raise InvalidField("dataset element count is too large")
-        }
-        for index in 0..<count.to_int() {
+        let visit = fn(
+          payload : Bytes,
+          offset : Int32,
+        ) -> Unit raise Hdf5Error {
           self.collect_value_reference_targets(
             metadata.datatype,
             payload,
-            index * metadata.datatype.size,
+            offset,
             targets,
             0,
           )
+        }
+        if !self.stream_chunked_dataset_elements(header, metadata, visit) {
+          let payload = read_dataset_payload(
+            self.bytes,
+            header,
+            metadata,
+            self.superblock.offset_size,
+            self.superblock.length_size,
+            self.superblock.base_address,
+            custom_filters=self.custom_filters,
+          )
+          let count = metadata.dataspace.element_count()
+          guard count >= 0L && count <= 0x7FFFFFFFL else {
+            raise InvalidField("dataset element count is too large")
+          }
+          for index in 0..<count.to_int() {
+            self.collect_value_reference_targets(
+              metadata.datatype,
+              payload,
+              index * metadata.datatype.size,
+              targets,
+              0,
+            )
+          }
         }
         let (_enabled, fill) = dataset_fill_value_info(
           header,
