@@ -166,6 +166,7 @@ fn Hdf5File::dense_link_component_spans(
       length_size,
       self.superblock.base_address,
       custom_filters=self.custom_filters,
+      include_free_space_manager=false,
     ),
   )
   let name = if name_index == undefined {
@@ -239,6 +240,7 @@ fn Hdf5File::dense_attribute_component_spans(
         length_size,
         self.superblock.base_address,
         custom_filters=self.custom_filters,
+        include_free_space_manager=false,
       ),
     )
     let name = if name_index == undefined {

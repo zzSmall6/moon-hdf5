@@ -290,14 +290,54 @@ fn space_encoding_width(value : UInt64) -> Int32 {
 }
 
 ///|
-fn Hdf5File::read_free_space_manager(
-  self : Hdf5File,
+/// Parsed free-space manager header shared by root file-space managers and
+/// fractal-heap internal free-space managers.
+priv struct FreeSpaceManagerHeader {
+  address : UInt64
+  client : Int32
+  length_size : Int32
+  total_space : UInt64
+  total_sections : UInt64
+  serialized_sections : UInt64
+  ghost_sections : UInt64
+  classes : Int32
+  address_bits : Int32
+  maximum_size : UInt64
+  section_address : UInt64
+  section_size : UInt64
+  allocated_size : UInt64
+}
+
+///|
+fn free_space_manager_header_size(
+  offset_size : Int32,
+  length_size : Int32,
+) -> Int32 {
+  18 + 7 * length_size + offset_size
+}
+
+///|
+fn parse_source_free_space_manager_header(
+  source : &Hdf5Source,
   address : UInt64,
-) -> Hdf5FreeSpaceManager raise Hdf5Error {
-  let superblock = self.superblock
-  let header_size = 18 + 7 * superblock.length_size + superblock.offset_size
-  let bytes = self.space_read(address, header_size)
-  verify_metadata_checksum(bytes, 0, header_size - 4, "free-space manager")
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  expected_client : Int32,
+) -> FreeSpaceManagerHeader raise Hdf5Error {
+  let header_size = free_space_manager_header_size(offset_size, length_size)
+  let absolute = source_address_to_offset(address, base_address)
+  let file_size = source.length()
+  guard absolute <= file_size && header_size.to_uint64() <= file_size - absolute else {
+    raise InvalidField("free-space manager header lies outside the file")
+  }
+  let bytes = source.read_at(absolute, header_size)
+  verify_metadata_checksum(
+    bytes,
+    0,
+    header_size - metadata_checksum_size,
+    "free-space manager",
+  )
   let reader = Reader::new(bytes)
   guard reader.read_bytes(4) == b"FSHD" else {
     raise InvalidField("invalid free-space manager signature")
@@ -305,125 +345,281 @@ fn Hdf5File::read_free_space_manager(
   guard reader.read_u8() == b'\x00' else {
     raise UnsupportedFeature("free-space manager version")
   }
-  guard reader.read_u8() == b'\x01' else {
-    raise UnsupportedFeature("free-space manager is not a file-space client")
+  let client = reader.read_u8().to_int()
+  guard client == expected_client else {
+    if expected_client == 1 {
+      raise UnsupportedFeature("free-space manager is not a file-space client")
+    } else {
+      raise InvalidField("free-space manager client mismatch")
+    }
   }
-  let total_space = reader.read_uint_le(superblock.length_size)
-  let total_sections = reader.read_uint_le(superblock.length_size)
-  let serialized = reader.read_uint_le(superblock.length_size)
-  let ghost_sections = reader.read_uint_le(superblock.length_size)
+  let total_space = reader.read_uint_le(length_size)
+  let total_sections = reader.read_uint_le(length_size)
+  let serialized_sections = reader.read_uint_le(length_size)
+  let ghost_sections = reader.read_uint_le(length_size)
   let classes = reader.read_u16_le().to_int()
   let _shrink = reader.read_u16_le()
   let _expand = reader.read_u16_le()
   let address_bits = reader.read_u16_le().to_int()
-  let maximum_size = reader.read_uint_le(superblock.length_size)
-  let section_address = reader.read_uint_le(superblock.offset_size)
-  let section_size = reader.read_uint_le(superblock.length_size)
-  let allocated_size = reader.read_uint_le(superblock.length_size)
+  let maximum_size = reader.read_uint_le(length_size)
+  let section_address = reader.read_uint_le(offset_size)
+  let section_size = reader.read_uint_le(length_size)
+  let allocated_size = reader.read_uint_le(length_size)
+  guard reader.remaining() == metadata_checksum_size else {
+    raise InvalidField("free-space manager header size mismatch")
+  }
+  let maximum_classes = if expected_client == 0 { 4 } else { 3 }
   guard classes >= 1 &&
-    classes <= 3 &&
+    classes <= maximum_classes &&
     address_bits >= 1 &&
     address_bits <= 64 &&
     maximum_size > 0UL &&
-    serialized <= total_sections &&
-    ghost_sections == total_sections - serialized &&
+    serialized_sections <= total_sections &&
+    ghost_sections == total_sections - serialized_sections &&
     section_size <= allocated_size else {
     raise InvalidField("invalid free-space manager dimensions or counts")
   }
+  if serialized_sections > 0UL {
+    guard allocated_size > 0UL &&
+      section_address != heap_undefined_address(offset_size) &&
+      section_size >= (9 + offset_size).to_uint64() &&
+      section_size <= 0x7FFFFFFFUL else {
+      raise InvalidField("invalid free-space section image size")
+    }
+  }
   let section_absolute = if allocated_size > 0UL {
-    source_address_to_offset(section_address, superblock.base_address)
+    source_address_to_offset(section_address, base_address)
   } else {
     0UL
   }
   guard allocated_size == 0UL ||
     (
-      section_absolute <= superblock.end_of_file_address &&
-      allocated_size <= superblock.end_of_file_address - section_absolute
+      section_absolute <= file_size &&
+      allocated_size <= file_size - section_absolute
     ) else {
     raise InvalidField("free-space section allocation lies outside the file")
   }
+  {
+    address,
+    client,
+    length_size,
+    total_space,
+    total_sections,
+    serialized_sections,
+    ghost_sections,
+    classes,
+    address_bits,
+    maximum_size,
+    section_address,
+    section_size,
+    allocated_size,
+  }
+}
+
+///|
+/// Validates the serialized section image belonging to a free-space manager
+/// header and returns its decoded sections.
+///
+/// File-space managers store addresses relative to the HDF5 base address and
+/// must fit between `range_start` and `range_end`. Fractal-heap internal
+/// managers store offsets within the heap managed address space, so their
+/// sections are checked against `range_end` without base translation.
+fn verify_free_space_section_image(
+  source : &Hdf5Source,
+  header : FreeSpaceManagerHeader,
+  offset_size : Int32,
+  base_address : UInt64,
+  range_start : UInt64,
+  range_end : UInt64,
+  fractal_heap_offset_size~ : Int32? = None,
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
+  guard header.serialized_sections > 0UL &&
+    header.section_size >= (9 + offset_size).to_uint64() &&
+    header.section_size <= 0x7FFFFFFFUL else {
+    raise InvalidField("invalid free-space section image size")
+  }
+  let absolute = source_address_to_offset(header.section_address, base_address)
+  let file_size = source.length()
+  guard absolute <= file_size &&
+    header.allocated_size <= file_size - absolute &&
+    header.section_size <= file_size - absolute else {
+    raise InvalidField("free-space section allocation lies outside the file")
+  }
+  if header.client == 1 {
+    guard absolute <= range_end &&
+      header.allocated_size <= range_end - absolute &&
+      header.section_size <= range_end - absolute else {
+      raise InvalidField("free-space section allocation lies outside the file")
+    }
+  }
+  let image = source.read_at(absolute, header.section_size.to_int())
+  verify_metadata_checksum(
+    image,
+    0,
+    image.length() - metadata_checksum_size,
+    "free-space sections",
+  )
+  let cursor = Reader::new(image).sub(
+    0,
+    image.length() - metadata_checksum_size,
+  )
+  guard cursor.read_bytes(4) == b"FSSE" else {
+    raise InvalidField("invalid free-space sections signature")
+  }
+  guard cursor.read_u8() == b'\x00' else {
+    raise UnsupportedFeature("free-space section version")
+  }
+  guard cursor.read_uint_le(offset_size) == header.address else {
+    raise InvalidField("free-space section owner mismatch")
+  }
   let sections : Array[Hdf5FreeSection] = []
-  if serialized > 0UL {
-    guard section_size >= (9 + superblock.offset_size).to_uint64() &&
-      section_size <= 0x7FFFFFFFUL else {
-      raise InvalidField("invalid free-space section image size")
+  let count_width = space_encoding_width(header.serialized_sections)
+  let size_width = space_encoding_width(header.maximum_size)
+  let offset_width = (header.address_bits + 7) / 8
+  let heap_offset_size = if header.client == 0 {
+    match fractal_heap_offset_size {
+      Some(size) if size > 0 && size <= 8 => size
+      _ =>
+        raise InvalidField(
+          "fractal-heap section image is missing its heap offset width",
+        )
     }
-    let image = self.space_read(section_address, section_size.to_int())
-    verify_metadata_checksum(
-      image,
-      0,
-      image.length() - 4,
-      "free-space sections",
-    )
-    let cursor = Reader::new(image).sub(0, image.length() - 4)
-    guard cursor.read_bytes(4) == b"FSSE" else {
-      raise InvalidField("invalid free-space sections signature")
+  } else {
+    0
+  }
+  let mut seen = 0UL
+  let mut sum = 0UL
+  let mut previous_size = 0UL
+  while seen < header.serialized_sections {
+    let count = cursor.read_var_uint_le(count_width)
+    let size = cursor.read_var_uint_le(size_width)
+    guard count > 0UL &&
+      count <= header.serialized_sections - seen &&
+      size > previous_size &&
+      size <= header.maximum_size &&
+      count <= cursor.remaining().to_uint64() / (offset_width + 1).to_uint64() else {
+      raise InvalidField("invalid free-space section size group")
     }
-    guard cursor.read_u8() == b'\x00' else {
-      raise UnsupportedFeature("free-space section version")
-    }
-    guard cursor.read_uint_le(superblock.offset_size) == address else {
-      raise InvalidField("free-space section owner mismatch")
-    }
-    let count_width = space_encoding_width(serialized)
-    let size_width = space_encoding_width(maximum_size)
-    let offset_width = (address_bits + 7) / 8
-    let mut seen = 0UL
-    let mut sum = 0UL
-    let mut previous_size = 0UL
-    while seen < serialized {
-      let count = cursor.read_var_uint_le(count_width)
-      let size = cursor.read_var_uint_le(size_width)
-      guard count > 0UL &&
-        count <= serialized - seen &&
-        size > previous_size &&
-        size <= maximum_size &&
-        count <= cursor.remaining().to_uint64() / (offset_width + 1).to_uint64() else {
-        raise InvalidField("invalid free-space section size group")
+    previous_size = size
+    for _index in 0..<count.to_int() {
+      let start = cursor.read_var_uint_le(offset_width)
+      let section_type = cursor.read_u8().to_int()
+      guard section_type < header.classes else {
+        raise InvalidField("invalid free-space section class")
       }
-      previous_size = size
-      for _index in 0..<count.to_int() {
-        let start = cursor.read_var_uint_le(offset_width)
-        let section_type = cursor.read_u8().to_int()
-        guard section_type < classes else {
-          raise InvalidField("invalid free-space section class")
+      if header.client == 0 {
+        if section_type == 1 {
+          guard cursor.remaining().to_uint64() >=
+            (heap_offset_size + 6).to_uint64() else {
+            raise InvalidField("fractal-heap first-row section is truncated")
+          }
+          let _indirect_block_offset = cursor.read_uint_le(heap_offset_size)
+          let _row = cursor.read_u16_le()
+          let _column = cursor.read_u16_le()
+          let entry_count = cursor.read_u16_le().to_int()
+          guard entry_count > 0 else {
+            raise InvalidField("fractal-heap first-row section is empty")
+          }
+        } else if section_type != 0 {
+          raise InvalidField(
+            "ghost fractal-heap section appears in the serialized image",
+          )
         }
-        let absolute = source_address_to_offset(start, superblock.base_address)
-        guard absolute >= superblock.superblock_end.to_uint64() &&
-          absolute <= superblock.end_of_file_address &&
-          size <= superblock.end_of_file_address - absolute &&
+      }
+      if header.client == 1 {
+        let section_absolute = source_address_to_offset(start, base_address)
+        guard section_absolute >= range_start &&
+          section_absolute <= range_end &&
+          size <= range_end - section_absolute &&
           sum <= 0xFFFFFFFFFFFFFFFFUL - size else {
           raise InvalidField("free-space section lies outside the file")
         }
-        sum = sum + size
-        sections.push({ address: start, size, section_type, })
+      } else {
+        guard start <= range_end &&
+          size <= range_end - start &&
+          sum <= 0xFFFFFFFFFFFFFFFFUL - size else {
+          raise InvalidField("free-space section lies outside its heap")
+        }
       }
-      seen = seen + count
+      sum = sum + size
+      sections.push({ address: start, size, section_type, })
     }
-    guard (ghost_sections == 0UL && sum == total_space) ||
-      (ghost_sections > 0UL && sum <= total_space) else {
-      raise InvalidField("free-space section total mismatch")
+    seen = seen + count
+  }
+  for _index in 0..<cursor.remaining() {
+    guard cursor.read_u8() == b'\x00' else {
+      raise InvalidField("free-space section image has nonzero padding")
     }
-  } else {
-    guard ghost_sections > 0UL || total_space == 0UL else {
-      raise InvalidField("empty free-space manager has nonzero space")
-    }
+  }
+  guard (header.ghost_sections == 0UL && sum == header.total_space) ||
+    (header.ghost_sections > 0UL && sum <= header.total_space) else {
+    raise InvalidField("free-space section total mismatch")
   }
   sections.sort_by(fn(left, right) { left.address.compare(right.address) })
   let mut end = 0UL
+  let header_bytes = free_space_manager_header_size(
+    offset_size,
+    header.length_size,
+  ).to_uint64()
   for section in sections {
     guard section.address >= end else {
       raise InvalidField("overlapping free-space sections")
     }
     end = section.address + section.size
-    guard !(section.address < address + header_size.to_uint64() && address < end) &&
-      !(allocated_size > 0UL &&
-      section.address < section_address + allocated_size &&
-      section_address < end) else {
-      raise InvalidField("free-space section overlaps its manager metadata")
+    if header.client == 1 {
+      guard !(section.address < header.address + header_bytes &&
+        header.address < end) &&
+        !(header.allocated_size > 0UL &&
+        section.address < header.section_address + header.allocated_size &&
+        header.section_address < end) else {
+        raise InvalidField("free-space section overlaps its manager metadata")
+      }
     }
   }
-  { address, total_space, total_sections, ghost_sections, sections, }
+  sections
+}
+
+///|
+fn Hdf5File::read_free_space_manager(
+  self : Hdf5File,
+  address : UInt64,
+) -> Hdf5FreeSpaceManager raise Hdf5Error {
+  let superblock = self.superblock
+  let header_size = free_space_manager_header_size(
+    superblock.offset_size,
+    superblock.length_size,
+  )
+  self.space_read(address, header_size) |> ignore
+  let header = parse_source_free_space_manager_header(
+    self.metadata_source(),
+    address,
+    superblock.offset_size,
+    superblock.length_size,
+    superblock.base_address,
+    1,
+  )
+  let sections = if header.serialized_sections > 0UL {
+    verify_free_space_section_image(
+      self.metadata_source(),
+      header,
+      superblock.offset_size,
+      superblock.base_address,
+      superblock.superblock_end.to_uint64(),
+      superblock.end_of_file_address,
+    )
+  } else {
+    guard header.ghost_sections > 0UL || header.total_space == 0UL else {
+      raise InvalidField("empty free-space manager has nonzero space")
+    }
+    []
+  }
+  {
+    address: header.address,
+    total_space: header.total_space,
+    total_sections: header.total_sections,
+    ghost_sections: header.ghost_sections,
+    sections,
+  }
 }
 
 ///|

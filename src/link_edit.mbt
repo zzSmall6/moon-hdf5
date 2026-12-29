@@ -823,8 +823,9 @@ pub fn Hdf5File::delete_link(
 /// root group cannot be deleted. Metadata for objects that become unreachable
 /// is returned to the persistent metadata free-space manager, including object
 /// headers/continuations, dense heaps and indexes, symbol tables, chunk indexes
-/// and virtual heaps. Global heap collections are released when no surviving
-/// object, attribute or fill references them. Eligible dataset payloads,
+/// and virtual heaps. Unreferenced shared-message indexes and their fractal
+/// heaps are returned to the same manager. Global heap collections are released
+/// when no surviving object, attribute or fill references them. Eligible dataset payloads,
 /// including variable-length data, are returned to a persistent aggregate raw
 /// manager. Same-file references protect only the objects they target; external
 /// references do not protect local storage. Unknown traversal and unreadable
@@ -884,5 +885,5 @@ pub fn Hdf5File::delete_object(
   let patched = final_file.commit_raw_release_bytes(raw_release)
   let final_file = Hdf5File::parse(patched)
   let release = self.unreachable_storage_sections(final_file, old_addresses)
-  final_file.commit_metadata_release_bytes(release)
+  final_file.commit_shared_message_reclamation_bytes(release)
 }

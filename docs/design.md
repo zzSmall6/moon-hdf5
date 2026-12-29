@@ -97,8 +97,11 @@ links and raw data unresolved.
 The reader resolves the superblock-extension SOHM table through SMTB indexes and
 fractal heaps. Wrapper versions 1-3 cover heap IDs and committed object-header
 targets; dense attributes and fill/filter messages reuse the heap-ID path.
-Cycles, malformed indexes and checksum failures are rejected. The writer emits
-at most one master table and stores newly created HDF5 messages locally.
+Cycles, malformed indexes and checksum failures are rejected. Object deletion
+also scans SOHM indexes and dense shared records to a fixed point so live
+location-one targets and their global heaps remain protected while unreachable
+indexes can be reclaimed. The writer emits at most one master table and stores
+newly created HDF5 messages locally.
 
 ## Writer
 
@@ -183,7 +186,9 @@ never overwrites input bytes still needed by a later chunk.
 `file_space_info` reads explicit allocation settings from the superblock
 extension; `free_space_managers` reads file-client FSHD/FSSE metadata and checks
 checksums, owners, counts, totals, ranges and overlaps. Inspection reads
-metadata only and never infers holes.
+metadata only and never infers holes. Fractal-heap client FSHD/FSSE managers
+are decoded and validated as part of heap ownership, including serialized
+first-row sections and heap-offset ranges.
 
 Persistent aggregate allocation uses aligned best fit, preserves split remnants
 and coalesces adjacent sections. Paged files route sub-page raw storage through
@@ -203,7 +208,10 @@ continuations, dense heaps and name/order indexes are preferred by previous
 address, then best-fit released extents, with short zero alignment gaps merged;
 otherwise the replacement appends. Remaining extents and unshared global heap
 collections are returned to the metadata manager. A collection is reclaimed only
-when no surviving object, attribute or fill value references it.
+when no surviving object, attribute or fill value references it. Fractal-heap
+ownership includes the heap's internal free-space manager header and serialized
+section allocation, so reclaimed dense and SOHM heaps do not strand those
+metadata extents.
 
 ### Resize, shrink and append
 
@@ -242,6 +250,12 @@ references do not protect local storage. Unknown traversal or unreadable live
 references retain the conservative fallback. Live datasets (including implicit
 maximum-grid spans) are checked for overlap with released raw regions. GCOL
 collections referenced only by removed objects/attributes are then released.
+SOHM indexes whose last live shared message disappeared are returned together
+with their fractal heaps and internal free-space managers; location-one
+targets still reachable through a live index are retained, and attribute and
+fill global-heap references are followed transitively. Planning errors abort
+the deletion atomically instead of releasing metadata that a retained index may
+need.
 Deleting a link alone does not reclaim storage.
 
 ### Whole-file compaction
@@ -294,6 +308,6 @@ address-space limit, but file images and index records are still in memory.
 
 Tests run on wasm and native against committed h5py/hdf5storage fixtures.
 `scripts/release_check.sh` adds interface/format/documentation/package checks,
-writer/editor demos, 656 tests per target and independent h5py 3.13.0/HDF5
+writer/editor demos, 661 tests per target and independent h5py 3.13.0/HDF5
 1.14.6 interoperability. See [audit.md](audit.md) for the evidence matrix and
 [testdata/README.md](../testdata/README.md) for fixture provenance.

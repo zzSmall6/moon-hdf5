@@ -41,9 +41,13 @@ def check(status: int, operation: str) -> None:
         raise RuntimeError(f"unable to {operation}")
 
 
-def create_file(destination: Path) -> None:
+def create_file(destination: Path, persist: bool = False) -> None:
     library = load_hdf5()
     creation = h5py.h5p.create(h5py.h5p.FILE_CREATE)
+    if persist:
+        creation.set_file_space_strategy(
+            h5py.h5f.FSPACE_STRATEGY_FSM_AGGR, True, 1
+        )
     check(library.H5Pset_shared_mesg_nindexes(creation.id, 5), "set indexes")
     check(
         library.H5Pset_shared_mesg_index(creation.id, 0, 0x000A, 0),
@@ -196,6 +200,145 @@ def verify(destination: Path) -> None:
         raise RuntimeError("fixture does not contain the expected SOHM structures")
 
 
+def persistent_dead_values(index: int) -> np.ndarray:
+    return np.arange(64, dtype="<i4") + index * 100
+
+
+def persistent_dense_values(index: int) -> np.ndarray:
+    return np.arange(32, dtype="<i4") + index * 10
+
+
+def add_persistent_cases(destination: Path) -> None:
+    values = np.arange(8, dtype="<i4")
+    with h5py.File(destination, "a") as handle:
+        dead = handle.create_group("dead")
+        for index in range(8):
+            dead.create_dataset(
+                f"d{index}",
+                data=values,
+                chunks=(4,),
+                compression="gzip",
+                shuffle=True,
+                fillvalue=-7,
+                track_times=False,
+            )
+        for index in range(6):
+            payload = persistent_dead_values(index)
+            for copy in range(2):
+                dataset = dead.create_dataset(
+                    f"a{index}_{copy}",
+                    data=np.arange(4, dtype="<i4"),
+                    track_times=False,
+                )
+                dataset.attrs[f"large{index}"] = payload
+
+        for name in ("dense_a", "dense_b"):
+            group = handle.create_group(name)
+            for index in range(10):
+                group.attrs[f"dense{index}"] = persistent_dense_values(index)
+
+        keep = handle.create_group("keep")
+        keep.create_dataset("value", data=values, track_times=False)
+
+
+def verify_persistent(destination: Path) -> None:
+    values = np.arange(8, dtype="<i4")
+    with h5py.File(destination, "r") as handle:
+        dead = handle["dead"]
+        for index in range(8):
+            np.testing.assert_array_equal(dead[f"d{index}"][:], values)
+            assert dead[f"d{index}"].fillvalue == -7
+            assert dead[f"d{index}"].compression == "gzip"
+            assert dead[f"d{index}"].shuffle
+        for index in range(6):
+            payload = persistent_dead_values(index)
+            for copy in range(2):
+                np.testing.assert_array_equal(
+                    dead[f"a{index}_{copy}"].attrs[f"large{index}"], payload
+                )
+        for name in ("dense_a", "dense_b"):
+            for index in range(10):
+                np.testing.assert_array_equal(
+                    handle[name].attrs[f"dense{index}"],
+                    persistent_dense_values(index),
+                )
+        np.testing.assert_array_equal(handle["keep/value"][:], values)
+    data = destination.read_bytes()
+    if data.count(b"SMTB") != 1 or data.count(b"FRHP") < 4:
+        raise RuntimeError("persistent fixture is missing SOHM structures")
+
+
+def edge_dead_value() -> str:
+    return "dead-" + "x" * 120
+
+
+def edge_live_value() -> str:
+    return "live-" + "y" * 120
+
+
+def add_edge_cases(destination: Path) -> None:
+    with h5py.File(destination, "a") as handle:
+        dead = handle.create_group("dead")
+        for index in range(2):
+            dataset = dead.create_dataset(
+                f"v{index}",
+                data=np.arange(4, dtype="<i4"),
+                track_times=False,
+            )
+            dataset.attrs["a_dead"] = edge_dead_value()
+        # A distinct datatype and dataspace keep location-1 index records whose
+        # target object header must survive while the datatype index is live.
+        handle.create_dataset(
+            "unique",
+            shape=(5,),
+            dtype="<f4",
+            track_times=False,
+        )
+
+    # A separate write session allocates a separate global heap collection for
+    # the surviving variable-length attribute values.
+    with h5py.File(destination, "a") as handle:
+        keep = handle.create_group("keep")
+        for index in range(2):
+            dataset = keep.create_dataset(
+                f"v{index}",
+                data=np.arange(4, dtype="<i4"),
+                track_times=False,
+            )
+            dataset.attrs["a_live"] = edge_live_value()
+        for index in range(2):
+            handle.create_dataset(
+                f"common{index}",
+                data=np.arange(3, dtype="<i8"),
+                track_times=False,
+            )
+
+
+def verify_edges(destination: Path) -> None:
+    with h5py.File(destination, "r") as handle:
+        for index in range(2):
+            np.testing.assert_array_equal(
+                handle[f"dead/v{index}"][:], np.arange(4, dtype="<i4")
+            )
+            assert handle[f"dead/v{index}"].attrs["a_dead"] == edge_dead_value()
+            np.testing.assert_array_equal(
+                handle[f"keep/v{index}"][:], np.arange(4, dtype="<i4")
+            )
+            assert handle[f"keep/v{index}"].attrs["a_live"] == edge_live_value()
+            np.testing.assert_array_equal(
+                handle[f"common{index}"][:], np.arange(3, dtype="<i8")
+            )
+        assert handle["unique"].shape == (5,)
+        assert handle["unique"].dtype == np.dtype("<f4")
+    data = destination.read_bytes()
+    if (
+        data.count(b"SMTB") != 1
+        or data.count(b"GCOL") < 2
+        or data.count(b"FRHP") < 3
+    ):
+        raise RuntimeError("edge fixture is missing SOHM or global heap structures")
+
+
 def generate(destination: Path) -> None:
     if h5py.version.hdf5_version != "1.14.6":
         raise RuntimeError(
@@ -212,6 +355,40 @@ def generate(destination: Path) -> None:
     )
 
 
+def generate_persistent(destination: Path) -> None:
+    if h5py.version.hdf5_version != "1.14.6":
+        raise RuntimeError(
+            "this fixture is pinned to HDF5 1.14.6; found "
+            + h5py.version.hdf5_version
+        )
+    destination.unlink(missing_ok=True)
+    create_file(destination, persist=True)
+    add_persistent_cases(destination)
+    verify_persistent(destination)
+    print(
+        f"Verified {destination} with h5py {h5py.__version__} "
+        f"and HDF5 {h5py.version.hdf5_version}"
+    )
+
+
+def generate_edges(destination: Path) -> None:
+    if h5py.version.hdf5_version != "1.14.6":
+        raise RuntimeError(
+            "this fixture is pinned to HDF5 1.14.6; found "
+            + h5py.version.hdf5_version
+        )
+    destination.unlink(missing_ok=True)
+    create_file(destination, persist=True)
+    add_edge_cases(destination)
+    verify_edges(destination)
+    print(
+        f"Verified {destination} with h5py {h5py.__version__} "
+        f"and HDF5 {h5py.version.hdf5_version}"
+    )
+
+
 if __name__ == "__main__":
     directory = Path(__file__).resolve().parents[1] / "testdata"
     generate(directory / "shared_messages.h5")
+    generate_persistent(directory / "shared_messages_persist.h5")
+    generate_edges(directory / "shared_messages_edges.h5")

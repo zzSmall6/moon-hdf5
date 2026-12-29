@@ -9,7 +9,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 - Targets: wasm and native.
 - Interoperability baseline: h5py 3.13.0 with HDF5 1.14.6.
 - Release gate: `scripts/release_check.sh`.
-- Verification baseline: 656 tests per target, writer/editor demos and
+- Verification baseline: 661 tests per target, writer/editor demos and
   independent h5py checks.
 
 ## Verified safety controls
@@ -19,10 +19,13 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   widths; byte- and source-backed metadata reads check the superblock extent.
   Metadata checksums are verified before structural fields are trusted.
 - **Free-space integrity.** FSHD/FSSE parsing checks checksums, owners, counts,
-  totals, ranges, class values and cross-manager overlaps. Allocation and
-  release reject live/free overlaps and integer overflow. HDF5's 63-bit FSHD
-  address field and 8-byte FSSE section addresses are preserved for 4-byte
-  offset files, matching HDF5 1.14.6 output (`testdata/free_space_width4.h5`).
+  totals, ranges, class values and cross-manager overlaps. Fractal-heap client
+  managers (client 0) are additionally checked against the heap managed offset
+  space, including serialized first-row section payloads and internal manager
+  ownership. Allocation and release reject live/free overlaps and integer
+  overflow. HDF5's 63-bit FSHD address field and 8-byte FSSE section addresses
+  are preserved for 4-byte offset files, matching HDF5 1.14.6 output
+  (`testdata/free_space_width4.h5`).
 - **Edit transactions.** Chunk patches allocate before releasing replaced
   payloads and commit manager changes once. Metadata rebuilds reuse released
   extents or append, then return remaining extents. Errors leave the input image
@@ -30,9 +33,13 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   encoding failure.
 - **Reference and heap liveness.** Same-file references protect only their
   resolved targets, including fill values and attributes. Global heap
-  collections are retained while any reachable object, attribute or fill still
-  references them. Unknown traversal and unreadable live references use the
-  documented conservative fallback.
+  collections are retained while any reachable object, attribute, fill or live
+  SOHM index still references them. SOHM liveness scans reachable object
+  headers, dense shared records and live location-one targets to a fixed point;
+  an index is reclaimed only after its last live shared message disappears, and
+  retained location-one targets keep their object header, continuations, dense
+  storage, chunk indexes and metadata heap collections. Unknown traversal and
+  unreadable live references use the documented conservative fallback.
 - **Filters and values.** Deflate output is size-limited, SZIP geometry and
   padding are bounded, per-chunk filter masks are validated, and datatype
   widths, offsets and element counts are checked before arithmetic or
@@ -52,6 +59,16 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   helper now validates the file extent and reads through the metadata source,
   raising `InvalidField` for out-of-range or truncated collections. A regression
   covers both bytes- and source-backed files.
+- SOHM reclamation planning errors previously fell back to releasing ordinary
+  unreachable metadata, which could free a location-one target object header
+  still referenced by a surviving SOHM index. Planning and commit errors now
+  propagate atomically, candidate targets already retained by live metadata are
+  preserved instead of conflicting, and a regression corrupts an SOHM list index
+  to verify that object deletion fails without returning a partial image.
+- Fractal-heap ownership previously omitted the heap's internal free-space
+  manager header and serialized section allocation, so dense-heap and SOHM-heap
+  reclamation could leak those extents. Those client-0 FSHD/FSSE extents are now
+  validated and reclaimed with the owning fractal heap.
 
 ### Known boundaries and residual risks
 
@@ -65,8 +82,9 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   fallback paths still call `read_dataset_payload` and can materialize one whole
   dataset payload.
 - **Structural retention.** In-place edits reclaim replaced v1/v2 chunk-B-tree
-  metadata and document-owned continuations/dense storage, but
-  fixed/extensible-array structural pages, shared heap collections and
+  metadata, document-owned continuations/dense storage, unreferenced SOHM
+  indexes/heaps and unreferenced global heap collections, but
+  fixed/extensible-array structural pages, partially live SOHM index records and
   unusable alignment fragments can remain. The file is never shortened.
 - **Allocator scope.** Persistent aggregate and paged DRAW/large manager paths
   are implemented for the documented operations; this is not an arbitrary
@@ -78,12 +96,13 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 
 ## Evidence
 
-- `scripts/release_check.sh` runs interface/format checks, 656 tests on wasm and
+- `scripts/release_check.sh` runs interface/format checks, 661 tests on wasm and
   native, documentation/package checks, demos and independent h5py verification.
 - Space and reclamation: `verify_free_space.py`,
   `verify_free_space_manager_creation.py`, `verify_space_reuse.py`,
   `verify_chunk_relocation.py`, `verify_chunk_space_patch.py`,
   `verify_deletion_space.py`, `verify_metadata_reclaim.py`,
+  `verify_shared_message_reclaim.py`,
   `verify_implicit_deletion_space.py`, `verify_implicit_lifecycle.py`,
   `verify_writer_file_space.py`, and `verify_compaction_output.py`.
 - Resize and shrink: `verify_resize_append_output.py`,

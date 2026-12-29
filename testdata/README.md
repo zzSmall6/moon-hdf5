@@ -79,6 +79,7 @@ Independent verifiers run with the HDF5 1.14.6 environment:
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_external_storage_fixture.py testdata/external_storage.h5
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_external_reference_fixture.py testdata/external_references.h5
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_shared_messages_fixture.py testdata/shared_messages.h5
+/tmp/moon-hdf5-h5py/bin/python scripts/verify_shared_message_reclaim.py
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_hard_links_fixture.py testdata/hard_links.h5
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_symbol_table_edit.py /tmp/symbol_compact.h5 compact
 /tmp/moon-hdf5-h5py/bin/python scripts/verify_symbol_table_edit.py /tmp/symbol_dense.h5 dense
@@ -138,6 +139,8 @@ verifies the committed files.
 | `virtual_dataset*.h5` | Same-file and registered external mappings, multiple and strided selections, fill gaps, nested virtual datasets, fixed-to-vlen-string conversion, 4-byte addresses and source files |
 | `size_22.h5`–`size_88.h5` | All 2/4/8-byte address and length-width combinations with contiguous, chunked and attribute data |
 | `shared_messages.h5` | SOHM table/indexes/heaps, reserved indexes, field, fill and filter-pipeline sharing, dense shared records and committed targets |
+| `shared_messages_persist.h5` | SOHM list/B-tree indexes with persistent raw managers, shared attributes, fill/filter-pipeline records and fractal-heap internal free-space managers |
+| `shared_messages_edges.h5` | SOHM location-one targets, shared variable-length attribute heaps, partially live indexes and sequential deletion edge cases |
 | `external_storage*.h5`, `external_storage_*.bin` | Multi-file/offset/unaligned raw-data slots and 4-byte-address storage |
 | `vlen_fills.h5` | Default/custom variable-length string fills from producer files |
 | `free_space_*.h5` | Persistent aggregate/paged managers, paged contiguous and chunked relocation/patch/deletion, transient policies, 4-byte addresses, user blocks and a file with no raw-data manager |

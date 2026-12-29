@@ -236,6 +236,13 @@ else
   "$python" scripts/verify_metadata_reclaim.py
 fi
 
+echo "==> Shared-message reclamation"
+if [ "${SKIP_H5PY:-0}" = "1" ]; then
+  echo "==> Shared-message reclamation verification skipped (SKIP_H5PY=1)"
+else
+  "$python" scripts/verify_shared_message_reclaim.py
+fi
+
 echo "==> Existing-file resize and append"
 moon run src/cmd/resize_append_demo --target native -- "$resize_append"
 if [ "${SKIP_H5PY:-0}" = "1" ]; then

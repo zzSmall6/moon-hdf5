@@ -40,6 +40,7 @@ priv struct FractalHeap {
   indirect_rows_base : Int32
   managed_space_size : UInt64
   huge_btree_address : UInt64
+  free_space_manager : UInt64
   filter_len : Int32
   filters : Array[Filter]
   encoded_filters : Bytes
@@ -490,7 +491,7 @@ fn parse_source_fractal_heap(
   let _next_huge_id = reader.read_uint_le(length_size)
   let huge_btree_address = reader.read_uint_le(offset_size)
   let _free_space = reader.read_uint_le(length_size)
-  let _free_space_manager = reader.read_uint_le(offset_size)
+  let free_space_manager = reader.read_uint_le(offset_size)
   let managed_space_size = reader.read_uint_le(length_size)
   let _allocated_managed_space = reader.read_uint_le(length_size)
   let _next_direct_block = reader.read_uint_le(length_size)
@@ -601,6 +602,7 @@ fn parse_source_fractal_heap(
     indirect_rows_base: table_bits + start_bits - 1,
     managed_space_size,
     huge_btree_address,
+    free_space_manager,
     filter_len: filter_info_size,
     filters,
     encoded_filters,
@@ -640,6 +642,7 @@ fn fractal_heap_storage_sections(
   length_size : Int32,
   base_address : UInt64,
   custom_filters~ : Array[&Hdf5CustomFilter] = [],
+  include_free_space_manager~ : Bool = true,
 ) -> Array[Hdf5FreeSection] raise Hdf5Error {
   let heap = parse_source_fractal_heap(
     source,
@@ -649,13 +652,66 @@ fn fractal_heap_storage_sections(
     base_address,
     custom_filters~,
   )
+  fractal_heap_storage_sections_from_heap(
+    source,
+    heap,
+    offset_size,
+    length_size,
+    base_address,
+    include_free_space_manager~,
+  )
+}
+
+///|
+/// Returns every metadata extent owned by an already parsed fractal heap.
+fn fractal_heap_storage_sections_from_heap(
+  source : &Hdf5Source,
+  heap : FractalHeap,
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+  include_free_space_manager~ : Bool = true,
+) -> Array[Hdf5FreeSection] raise Hdf5Error {
   let result : Array[Hdf5FreeSection] = [
     {
-      address,
+      address: heap.header_address,
       size: (heap.header_size + metadata_checksum_size).to_uint64(),
       section_type: 0,
     },
   ]
+  if include_free_space_manager &&
+    heap.free_space_manager != heap_undefined_address(offset_size) {
+    let free_space = parse_source_free_space_manager_header(
+      source,
+      heap.free_space_manager,
+      offset_size,
+      length_size,
+      base_address,
+      0,
+    )
+    result.push({
+      address: free_space.address,
+      size: free_space_manager_header_size(offset_size, length_size).to_uint64(),
+      section_type: 0,
+    })
+    if free_space.serialized_sections > 0UL {
+      verify_free_space_section_image(
+        source,
+        free_space,
+        offset_size,
+        base_address,
+        0UL,
+        heap.managed_space_size,
+        fractal_heap_offset_size=Some(heap.managed_offset_size),
+      )
+      |> ignore
+      result.push({
+        address: free_space.section_address,
+        size: free_space.allocated_size,
+        section_type: 0,
+      })
+    }
+  }
   for block in heap.blocks {
     result.push({
       address: block.address,

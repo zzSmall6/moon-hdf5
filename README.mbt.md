@@ -49,9 +49,11 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   links, and create/delete objects. Each edit returns a new byte image.
 - **Reuse and reclaim:** inspect persisted free-space managers, reuse raw space,
   relocate contiguous/chunked storage, and reclaim superseded metadata, replaced
-  B-tree indexes and unreferenced variable-length global heaps. Group deletion
-  reclaims eligible descendant payloads; same-file references protect only
-  their targets. In-place edits never shorten the file.
+  B-tree indexes, unreferenced SOHM indexes/heaps and variable-length global
+  heaps. Group deletion reclaims eligible descendant payloads, preserves live
+  location-one shared-message targets and returns fractal-heap internal
+  free-space managers with their owning heaps. Same-file references protect
+  only their targets. In-place edits never shorten the file.
 - **Compact:** `Hdf5File::compact()` rebuilds only the reachable hierarchy and
   omits obsolete headers, heaps, index pages, replaced chunks and holes.
   `compact_to(sink)` supports source-backed input, streaming contiguous values
@@ -66,8 +68,9 @@ See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility
 This is a common-file subset, not a complete libhdf5 replacement. SWMR, parallel
 HDF5 and non-seekable output are outside the current implementation. In-place
 edits reuse released metadata when it fits and otherwise append; structural
-fixed/extensible-array pages and shared heaps can remain, so call `compact()`
-when a fresh image is required. Compaction requires the supported
+fixed/extensible-array pages, partially live SOHM records and alignment
+fragments can remain, so call `compact()` when a fresh image is required.
+Compaction requires the supported
 value/filter/reference subset.
 
 Single dataset/selection results and ordinary writer inputs remain resident;
@@ -91,7 +94,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-656 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+661 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry
 version.
