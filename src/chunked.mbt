@@ -497,6 +497,7 @@ fn read_source_chunk_btree(
   output : FixedArray[Byte],
   filters : Array[Filter],
   selection : Array[UInt64]?,
+  records~ : Array[RawChunkRecord]? = None,
 ) -> Unit raise Hdf5Error {
   let offset = source_address_to_offset(node_address, base_address)
   let prefix_size = 8 + offset_size * 2
@@ -544,9 +545,23 @@ fn read_source_chunk_btree(
         output,
         filters,
         selection,
+        records~,
       )
     } else {
       guard chunk_size >= 0 else { raise InvalidField("negative chunk size") }
+      push_located_raw_chunk_record(
+        records,
+        offsets.copy(),
+        child,
+        chunk_size.to_uint64(),
+        filter_mask,
+        -1,
+        0,
+        -1,
+        0,
+        -1,
+        -1,
+      )
       if !chunk_contains_selection(
           offsets, chunk_dimensions, dataspace_dimensions, selection,
         ) {
@@ -588,6 +603,9 @@ fn read_source_chunked_with_filters(
   fill_value : Bytes,
   filters : Array[Filter],
   selection : Array[UInt64],
+  records~ : Array[RawChunkRecord]? = None,
+  missing_blocks~ : Array[MissingExtensibleDataBlock]? = None,
+  missing_supers~ : Array[MissingExtensibleSuperBlock]? = None,
 ) -> Bytes raise Hdf5Error {
   guard dataspace.kind == Simple && dataspace.dimensions.length() > 0 else {
     raise InvalidField("chunked datasets require a simple dataspace")
@@ -644,6 +662,7 @@ fn read_source_chunked_with_filters(
         output,
         filters,
         Some(selection),
+        records~,
       )
     Single(_, _) | Implicit =>
       read_source_direct_chunks(
@@ -655,6 +674,7 @@ fn read_source_chunked_with_filters(
         filters,
         output,
         Some(selection),
+        records~,
       )
     FixedArray(page_bits) =>
       read_source_fixed_array_chunks(
@@ -670,6 +690,7 @@ fn read_source_chunked_with_filters(
         undefined,
         page_bits,
         Some(selection),
+        records~,
       )
     BTreeV2(config) =>
       read_source_btree_v2_chunks(
@@ -685,6 +706,7 @@ fn read_source_chunked_with_filters(
         undefined,
         config,
         Some(selection),
+        records~,
       )
     ExtensibleArray(config) =>
       read_source_extensible_array_chunks(
@@ -700,9 +722,41 @@ fn read_source_chunked_with_filters(
         undefined,
         config,
         Some(selection),
+        records~,
+        missing_blocks~,
+        missing_supers~,
       )
   }
   output.unsafe_reinterpret_as_bytes()
+}
+
+///|
+fn collect_source_raw_chunk_records(
+  source : &Hdf5Source,
+  layout : DataLayout,
+  dataspace : Dataspace,
+  datatype : Datatype,
+  filters : Array[Filter],
+  offset_size : Int32,
+  length_size : Int32,
+  base_address : UInt64,
+) -> Array[RawChunkRecord] raise Hdf5Error {
+  let records : Array[RawChunkRecord] = []
+  read_source_chunked_with_filters(
+    source,
+    layout,
+    dataspace,
+    datatype,
+    offset_size,
+    length_size,
+    base_address,
+    b"",
+    filters,
+    [],
+    records=Some(records),
+  )
+  |> ignore
+  records
 }
 
 ///|

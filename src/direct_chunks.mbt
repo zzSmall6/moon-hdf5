@@ -156,6 +156,7 @@ fn read_source_direct_chunks(
   filters : Array[Filter],
   output : FixedArray[Byte],
   selection : Array[UInt64]?,
+  records~ : Array[RawChunkRecord]? = None,
 ) -> Unit raise Hdf5Error {
   guard layout.element_size == datatype.size else {
     raise InvalidField("chunk element size does not match datatype")
@@ -170,6 +171,19 @@ fn read_source_direct_chunks(
         raise InvalidField("filtered single chunk is missing its stored size")
       }
       let offsets = Array::make(rank, 0UL)
+      push_located_raw_chunk_record(
+        records,
+        offsets.copy(),
+        layout.data_address,
+        stored_size.unwrap_or(chunk_size.to_uint64()),
+        mask,
+        -1,
+        0,
+        -1,
+        0,
+        -1,
+        -1,
+      )
       if !chunk_contains_selection(
           offsets,
           layout.chunk_dimensions,
@@ -220,7 +234,7 @@ fn read_source_direct_chunks(
         current_grid.push((current.reinterpret_as_int64() + width - 1) / width)
         maximum_grid.push((maximum.reinterpret_as_int64() + width - 1) / width)
       }
-      if output.length() == 0 {
+      if output.length() == 0 && records is None {
         return
       }
       let total = product(current_grid)
@@ -250,6 +264,13 @@ fn read_source_direct_chunks(
           stored_index = stored_index * maximum_grid[dimension] +
             coordinates[dimension]
         }
+        push_raw_chunk_record(
+          records,
+          offsets.copy(),
+          layout.data_address +
+          (stored_index * chunk_size.to_int64()).reinterpret_as_uint64(),
+          chunk_size.to_uint64(),
+        )
         if !chunk_contains_selection(
             offsets,
             layout.chunk_dimensions,

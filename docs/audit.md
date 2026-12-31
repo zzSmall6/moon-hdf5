@@ -9,7 +9,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 - Targets: wasm and native.
 - Interoperability baseline: h5py 3.13.0 with HDF5 1.14.6.
 - Release gate: `scripts/release_check.sh`.
-- Verification baseline: 661 tests per target, writer/editor demos and
+- Verification baseline: 663 tests per target, writer/editor demos and
   independent h5py checks.
 
 ## Verified safety controls
@@ -38,8 +38,11 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   headers, dense shared records and live location-one targets to a fixed point;
   an index is reclaimed only after its last live shared message disappears, and
   retained location-one targets keep their object header, continuations, dense
-  storage, chunk indexes and metadata heap collections. Unknown traversal and
-  unreadable live references use the documented conservative fallback.
+  storage, chunk indexes and metadata heap collections. Reference and heap
+  liveness scans stream compact/contiguous values in bounded blocks and chunked
+  values one chunk at a time for bytes- and source-backed files. Unknown
+  traversal and unreadable live references use the documented conservative
+  fallback.
 - **Filters and values.** Deflate output is size-limited, SZIP geometry and
   padding are bounded, per-chunk filter masks are validated, and datatype
   widths, offsets and element counts are checked before arithmetic or
@@ -76,11 +79,11 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   scales with stored or updated chunk records, but the logical payload and
   chunk-grid traversal remain proportional to dataset shape. A high-rank dataset
   with many missing chunks still needs payload-sized memory and grid-sized time.
-- **Reference reachability scans.** For bytes-backed chunked datasets,
-  `reachable_global_heap_refs` and `reachable_reference_targets` decode and inspect
-  one chunk at a time. Contiguous or compact layouts and source/external/virtual
-  fallback paths still call `read_dataset_payload` and can materialize one whole
-  dataset payload.
+- **Reference reachability fallback.** Compact datasets are scanned inline,
+  contiguous datasets in 1 MiB element blocks, and chunked datasets one decoded
+  chunk at a time, for both bytes- and source-backed files. External raw storage
+  and virtual datasets still require a resolver in the edit path and retain the
+  conservative fallback.
 - **Structural retention.** In-place edits reclaim replaced v1/v2 chunk-B-tree
   metadata, document-owned continuations/dense storage, unreferenced SOHM
   indexes/heaps and unreferenced global heap collections, but
@@ -96,7 +99,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 
 ## Evidence
 
-- `scripts/release_check.sh` runs interface/format checks, 661 tests on wasm and
+- `scripts/release_check.sh` runs interface/format checks, 663 tests on wasm and
   native, documentation/package checks, demos and independent h5py verification.
 - Space and reclamation: `verify_free_space.py`,
   `verify_free_space_manager_creation.py`, `verify_space_reuse.py`,

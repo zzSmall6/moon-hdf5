@@ -1059,30 +1059,7 @@ fn Hdf5File::object_global_heap_refs(
           0,
         )
       }
-      if !self.stream_chunked_dataset_elements(header, metadata, visit) {
-        let payload = read_dataset_payload(
-          self.bytes,
-          header,
-          metadata,
-          self.superblock.offset_size,
-          self.superblock.length_size,
-          self.superblock.base_address,
-          custom_filters=self.custom_filters,
-        )
-        let count = metadata.dataspace.element_count()
-        guard count >= 0L && count <= 0x7FFFFFFFL else {
-          raise InvalidField("dataset element count is too large")
-        }
-        for index in 0..<count.to_int() {
-          self.collect_value_heap_refs(
-            metadata.datatype,
-            payload,
-            index * metadata.datatype.size,
-            refs,
-            0,
-          )
-        }
-      }
+      self.scan_dataset_elements(header, metadata, visit)
     }
     if datatype_contains_vlen(metadata.datatype) ||
       datatype_contains_reference(metadata.datatype) {
@@ -1120,9 +1097,116 @@ fn Hdf5File::object_global_heap_refs(
 }
 
 ///|
-/// Streams logical elements of a bytes-backed chunked dataset one decoded chunk
-/// at a time. Returns `false` when the layout or storage must use the generic
-/// payload path.
+/// Streams logical dataset elements through `visit` in bounded blocks.
+/// Returns `false` when the layout requires a resolver-dependent or otherwise
+/// unsupported generic payload path.
+fn Hdf5File::stream_dataset_elements(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  visit : (Bytes, Int32) -> Unit raise Hdf5Error,
+) -> Bool raise Hdf5Error {
+  let layout = metadata.layout
+  if header.first(msg_external_data_files) is Some(_) {
+    return false
+  }
+  let datatype = metadata.datatype
+  guard datatype.size > 0 else { raise InvalidField("invalid datatype size") }
+  let count = metadata.dataspace.element_count()
+  guard count >= 0 && count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
+    raise InvalidField("dataset element count is too large")
+  }
+  match layout.layout_class {
+    0 => {
+      let full_size = count.to_int() * datatype.size
+      guard layout.compact_data.length() >= full_size else {
+        raise InvalidField("dataset storage is smaller than its declared shape")
+      }
+      for index in 0..<count.to_int() {
+        visit(layout.compact_data, index * datatype.size)
+      }
+      true
+    }
+    1 => {
+      let undefined = if self.superblock.offset_size == 8 {
+        0xFFFFFFFFFFFFFFFFUL
+      } else {
+        (1UL << (self.superblock.offset_size * 8)) - 1UL
+      }
+      let full_size = count.to_int() * datatype.size
+      if layout.data_address == undefined {
+        if count > 0L {
+          let fill = dataset_fill_value(header, datatype)
+          let value = if fill.length() > 0 {
+            fill
+          } else {
+            FixedArray::make(datatype.size, b'\x00').unsafe_reinterpret_as_bytes()
+          }
+          visit(value, 0)
+        }
+        return true
+      }
+      let stored_size = if layout.data_size > 0UL {
+        layout.data_size
+      } else {
+        full_size.to_uint64()
+      }
+      guard stored_size >= full_size.to_uint64() else {
+        raise InvalidField("dataset storage is smaller than its declared shape")
+      }
+      let source_offset = source_address_to_offset(
+        layout.data_address,
+        self.superblock.base_address,
+      )
+      let max_elements = 1048576 / datatype.size
+      let elements_per_block = if max_elements > 0 { max_elements } else { 1 }
+      let source = self.metadata_source()
+      let total = count.to_int()
+      let mut index = 0
+      while index < total {
+        let remaining = total - index
+        let elements = if remaining < elements_per_block {
+          remaining
+        } else {
+          elements_per_block
+        }
+        let relative = index.to_uint64() * datatype.size.to_uint64()
+        guard source_offset <= 0xFFFFFFFFFFFFFFFFUL - relative else {
+          raise InvalidField("contiguous dataset offset is out of range")
+        }
+        let block = source.read_at(
+          source_offset + relative,
+          elements * datatype.size,
+        )
+        for element in 0..<elements {
+          visit(block, element * datatype.size)
+        }
+        index = index + elements
+      }
+      true
+    }
+    2 => self.stream_chunked_dataset_elements(header, metadata, visit)
+    _ => false
+  }
+}
+
+///|
+fn Hdf5File::scan_dataset_elements(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  visit : (Bytes, Int32) -> Unit raise Hdf5Error,
+) -> Unit raise Hdf5Error {
+  guard self.stream_dataset_elements(header, metadata, visit) else {
+    raise UnsupportedFeature(
+      "dataset liveness scan requires bounded streaming storage",
+    )
+  }
+}
+
+///|
+/// Streams logical elements of a chunked dataset one decoded chunk at a time.
+/// Returns `false` when the storage requires a resolver-dependent path.
 fn Hdf5File::stream_chunked_dataset_elements(
   self : Hdf5File,
   header : ObjectHeader,
@@ -1131,7 +1215,6 @@ fn Hdf5File::stream_chunked_dataset_elements(
 ) -> Bool raise Hdf5Error {
   let layout = metadata.layout
   if layout.layout_class != 2 ||
-    self.source is Some(_) ||
     header.first(msg_external_data_files) is Some(_) {
     return false
   }
@@ -1152,16 +1235,31 @@ fn Hdf5File::stream_chunked_dataset_elements(
   let chunk_elements = product(chunk_widths)
   let rank = chunk_widths.length()
   let undefined = btree_v1_undefined_address(self.superblock.offset_size)
-  let records = collect_raw_chunk_records(
-    self.bytes,
-    layout,
-    dataspace,
-    datatype,
-    filters,
-    self.superblock.offset_size,
-    self.superblock.length_size,
-    self.superblock.base_address,
-  )
+  let source = self.metadata_source()
+  let records = match self.source {
+    Some(_) =>
+      collect_source_raw_chunk_records(
+        source,
+        layout,
+        dataspace,
+        datatype,
+        filters,
+        self.superblock.offset_size,
+        self.superblock.length_size,
+        self.superblock.base_address,
+      )
+    None =>
+      collect_raw_chunk_records(
+        self.bytes,
+        layout,
+        dataspace,
+        datatype,
+        filters,
+        self.superblock.offset_size,
+        self.superblock.length_size,
+        self.superblock.base_address,
+      )
+  }
   for record in records {
     if record.address == undefined {
       continue
@@ -1169,8 +1267,8 @@ fn Hdf5File::stream_chunked_dataset_elements(
     guard record.offsets.length() == rank else {
       raise InvalidField("chunk record rank does not match the dataset rank")
     }
-    let decoded = read_filtered_chunk(
-      self.bytes,
+    let decoded = read_source_filtered_chunk(
+      source,
       record.address,
       self.superblock.base_address,
       record.size,

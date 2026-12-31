@@ -637,6 +637,7 @@ fn read_source_fixed_array_chunks(
   undefined : UInt64,
   page_bits : Int32,
   selection : Array[UInt64]?,
+  records~ : Array[RawChunkRecord]? = None,
 ) -> Unit raise Hdf5Error {
   guard page_bits > 0 && page_bits <= 31 else {
     raise InvalidField("invalid fixed array page bits")
@@ -694,7 +695,7 @@ fn read_source_fixed_array_chunks(
     )
   }
   let block_address = header.read_uint_le(offset_size)
-  if block_address == undefined || output.length() == 0 {
+  if block_address == undefined || (output.length() == 0 && records is None) {
     return
   }
   let block_offset = source_address_to_offset(block_address, base_address)
@@ -769,12 +770,13 @@ fn read_source_fixed_array_chunks(
       (bitmap[page.to_int() / 8].to_int() & (0x80 >> (page.to_int() % 8))) == 0 {
       continue
     }
-    if !chunk_contains_selection(
-        offsets,
-        layout.chunk_dimensions,
-        dataspace.dimensions,
-        selection,
-      ) {
+    let selected = chunk_contains_selection(
+      offsets,
+      layout.chunk_dimensions,
+      dataspace.dimensions,
+      selection,
+    )
+    if !selected && records is None {
       continue
     }
     let entry = if paged {
@@ -818,6 +820,22 @@ fn read_source_fixed_array_chunks(
       chunk_size.to_uint64()
     }
     let mask = if client == 1 { entry.read_u32_le() } else { 0U }
+    push_located_raw_chunk_record(
+      records,
+      offsets.copy(),
+      address,
+      stored_size,
+      mask,
+      -1,
+      0,
+      -1,
+      0,
+      -1,
+      -1,
+    )
+    if !selected {
+      continue
+    }
     let decoded = read_source_filtered_chunk(
       source,
       address,

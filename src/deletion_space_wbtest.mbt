@@ -632,7 +632,8 @@ test "chunked reference reachability scans sparse chunks" {
       ObjectReference(Some("/target")),
     ]),
   )
-  let file = Hdf5File::parse(writer.encode())
+  let bytes = writer.encode()
+  let file = Hdf5File::parse(bytes)
   assert_true(
     file.read_dataset_metadata("/refs").layout.chunk_index is ExtensibleArray(_),
   )
@@ -644,4 +645,175 @@ test "chunked reference reachability scans sparse chunks" {
   let after_other = Hdf5File::parse(after_target.delete_object("/other"))
   assert_eq(raw_allocation_free_total(after_other), free + other)
   assert_true(!after_other.exists("/other"))
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let source_file = Hdf5File::parse_source(sources[0])
+  let targets = source_file.reachable_reference_targets()
+  assert_true(targets.contains(file.resolve("/target").address))
+  assert_true(source.largest_read <= 1048576)
+}
+
+///|
+test "contiguous and compact reference reachability use bounded scans" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [2UL], Int32Values([1, 2]))
+  writer.add_dataset("/other", [4UL], Int32Values([3, 4, 5, 6]))
+  writer.add_compact_dataset(
+    "/compact",
+    [2UL],
+    ObjectReferenceValues([Some("/target"), None]),
+  )
+  let refs : Array[String?] = Array::make(140000, None)
+  refs[139999] = Some("/target")
+  writer.add_dataset("/contiguous", [140000UL], ObjectReferenceValues(refs))
+  writer.add_chunked_dataset(
+    "/chunked_refs",
+    [5UL],
+    [2U],
+    ObjectReferenceValues([None, None, None, None, Some("/target")]),
+    filters=[Shuffle, Deflate(6)],
+  )
+  writer.add_extensible_dataset(
+    "/extensible_refs",
+    [5UL],
+    [None],
+    [2U],
+    ObjectReferenceValues([None, None, None, None, Some("/target")]),
+  )
+  writer.add_extensible_dataset(
+    "/btree_refs",
+    [2UL, 2UL],
+    [None, None],
+    [1U, 1U],
+    ObjectReferenceValues([None, None, None, Some("/target")]),
+  )
+  writer.add_chunked_dataset(
+    "/names",
+    [3UL],
+    [2U],
+    VariableStringValues(["alpha", "月亮", "gamma"]),
+    filters=[Shuffle, Deflate(4)],
+  )
+  let bytes = writer.encode()
+  let file = Hdf5File::parse(bytes)
+  assert_eq(file.read_dataset_metadata("/compact").layout.kind(), Compact)
+  assert_eq(file.read_dataset_metadata("/contiguous").layout.kind(), Contiguous)
+  let target = file.resolve("/target").address
+  let targets = file.reachable_reference_targets()
+  assert_true(targets.contains(target))
+  assert_true(!targets.contains(file.resolve("/other").address))
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let source_file = Hdf5File::parse_source(sources[0])
+  let source_targets = source_file.reachable_reference_targets()
+  assert_true(source_targets.contains(target))
+  let names = source_file.resolve("/names")
+  let heap_refs : Array[UInt64] = []
+  source_file.object_global_heap_refs(
+    source_file.object_header_at(names.address),
+    heap_refs,
+  )
+  assert_true(!heap_refs.is_empty())
+  assert_true(source.largest_read <= 1048576)
+  let free = raw_allocation_free_total(file)
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  let other_raw = file.read_dataset_metadata("/other").layout.data_size
+  let after_other = Hdf5File::parse(after_target.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other_raw)
+}
+
+///|
+test "source chunk record collection matches bytes-backed records" {
+  let fixtures = [
+    "testdata/fixed_array.h5", "testdata/extensible_array.h5", "testdata/btree_v2.h5",
+    "testdata/implicit_space.h5", "testdata/chunked_edge.h5", "testdata/free_space_chunks_page.h5",
+    "testdata/filters_v1.h5", "testdata/filters_v2.h5",
+  ]
+  let mut compared = 0
+  for fixture in fixtures {
+    let bytes = @fs.read_file_to_bytes(fixture)
+    let file = Hdf5File::parse(bytes)
+    let source = CountingSource::{
+      bytes,
+      reads: 0,
+      requested: 0UL,
+      largest_read: 0,
+    }
+    let sources : Array[&Hdf5Source] = [source]
+    for node in file.walk() {
+      if node.kind != Dataset {
+        continue
+      }
+      let header = file.object_header_at(node.address)
+      if header.first(msg_external_data_files) is Some(_) {
+        continue
+      }
+      let metadata = read_dataset_metadata(
+        header,
+        file.superblock.offset_size,
+        file.superblock.length_size,
+      )
+      if metadata.layout.kind() != Chunked {
+        continue
+      }
+      let filters = match header.first(msg_filter_pipeline) {
+        Some(message) =>
+          parse_filters(message, custom_filters=file.custom_filters)
+        None => []
+      }
+      let expected = collect_raw_chunk_records(
+        bytes,
+        metadata.layout,
+        metadata.dataspace,
+        metadata.datatype,
+        filters,
+        file.superblock.offset_size,
+        file.superblock.length_size,
+        file.superblock.base_address,
+      )
+      let actual = collect_source_raw_chunk_records(
+        sources[0],
+        metadata.layout,
+        metadata.dataspace,
+        metadata.datatype,
+        filters,
+        file.superblock.offset_size,
+        file.superblock.length_size,
+        file.superblock.base_address,
+      )
+      let expected_allocated = expected.filter(record => {
+        record.address != undefined_address
+      })
+      let actual_allocated = actual.filter(record => {
+        record.address != undefined_address
+      })
+      assert_eq(actual_allocated.length(), expected_allocated.length())
+      for index in 0..<expected_allocated.length() {
+        assert_eq(
+          actual_allocated[index].offsets,
+          expected_allocated[index].offsets,
+        )
+        assert_eq(
+          actual_allocated[index].address,
+          expected_allocated[index].address,
+        )
+        assert_eq(actual_allocated[index].size, expected_allocated[index].size)
+        assert_eq(actual_allocated[index].mask, expected_allocated[index].mask)
+      }
+      compared = compared + 1
+    }
+  }
+  assert_true(compared > 0)
 }
