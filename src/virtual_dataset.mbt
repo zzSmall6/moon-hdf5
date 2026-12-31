@@ -1429,13 +1429,21 @@ fn Hdf5File::read_dataset_indices_payload(
   resolver : Hdf5Resolver?,
   referring_file : String,
   depth : Int32,
+  bounded~ : Bool = false,
 ) -> Bytes raise Hdf5Error {
   guard depth < 32 else {
     raise InvalidField("virtual dataset nesting is too deep")
   }
   if metadata.layout.layout_class == 3 {
     return self.read_virtual_dataset_indices_payload(
-      path, header, metadata, indices, resolver, referring_file, depth,
+      path,
+      header,
+      metadata,
+      indices,
+      resolver,
+      referring_file,
+      depth,
+      bounded~,
     )
   }
   if header.first(msg_external_data_files) is Some(_) {
@@ -1588,6 +1596,7 @@ fn Hdf5File::apply_virtual_mapping_payload(
   depth : Int32,
   allow_partial : Bool,
   output : VirtualMappingDestination,
+  bounded~ : Bool = false,
 ) -> Unit raise Hdf5Error {
   let datatype = metadata.datatype
   let (source_name, source_file) = self.virtual_source_file(
@@ -1682,6 +1691,7 @@ fn Hdf5File::apply_virtual_mapping_payload(
       resolver,
       source_name,
       depth + 1,
+      bounded~,
     )
     let expected = source_indices.length().to_int64() * source_size.to_int64()
     guard source_payload.length().to_int64() == expected else {
@@ -1748,6 +1758,7 @@ fn Hdf5File::apply_virtual_mapping_payload(
     resolver,
     source_name,
     depth + 1,
+    bounded~,
   )
   let expected = source_indices.length().to_int64() * source_size.to_int64()
   guard source_payload.length().to_int64() == expected else {
@@ -1808,6 +1819,7 @@ fn Hdf5File::apply_virtual_mapping(
   referring_file : String,
   depth : Int32,
   output : VirtualMappingDestination,
+  bounded~ : Bool = false,
 ) -> Unit raise Hdf5Error {
   let unlimited_axis = virtual_selection_unlimited_axis(
     mapping.virtual_selection,
@@ -1839,6 +1851,7 @@ fn Hdf5File::apply_virtual_mapping(
       depth,
       false,
       output,
+      bounded~,
     )
     return
   }
@@ -1904,6 +1917,7 @@ fn Hdf5File::apply_virtual_mapping(
       depth,
       true,
       output,
+      bounded~,
     )
     if block_number == 0xFFFFFFFFFFFFFFFFUL {
       break
@@ -1922,6 +1936,7 @@ fn Hdf5File::read_virtual_dataset_indices_payload(
   resolver : Hdf5Resolver?,
   referring_file : String,
   depth : Int32,
+  bounded~ : Bool = false,
 ) -> Bytes raise Hdf5Error {
   guard metadata.layout.layout_class == 3 else {
     raise InvalidField("expected virtual dataset storage")
@@ -1936,7 +1951,19 @@ fn Hdf5File::read_virtual_dataset_indices_payload(
   if indices.length() == 0 {
     return output.unsafe_reinterpret_as_bytes()
   }
-  for mapping in read_virtual_mappings(self, metadata.layout) {
+  let mappings = read_virtual_mappings(self, metadata.layout)
+  if bounded {
+    for mapping in mappings {
+      if !(mapping.source_file == "" || mapping.source_file == ".") ||
+        !virtual_selection_is_direct(mapping.source_selection) ||
+        !virtual_selection_is_direct(mapping.virtual_selection) {
+        raise UnsupportedFeature(
+          "bounded virtual dataset scan requires same-file direct mappings",
+        )
+      }
+    }
+  }
+  for mapping in mappings {
     self.apply_virtual_mapping(
       metadata,
       indices,
@@ -1945,9 +1972,69 @@ fn Hdf5File::read_virtual_dataset_indices_payload(
       referring_file,
       depth,
       Payload(output),
+      bounded~,
     )
   }
   output.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Streams same-file virtual dataset elements in bounded blocks. Returns
+/// `false` when any mapping requires another file, a resolver, or a
+/// non-direct selection that would need to be materialized in full.
+fn Hdf5File::stream_virtual_dataset_elements(
+  self : Hdf5File,
+  header : ObjectHeader,
+  metadata : DatasetMetadata,
+  visit : (Bytes, Int32) -> Unit raise Hdf5Error,
+) -> Bool raise Hdf5Error {
+  guard metadata.layout.layout_class == 3 else { return false }
+  let datatype = metadata.datatype
+  guard datatype.size > 0 else { raise InvalidField("invalid datatype size") }
+  let count = metadata.dataspace.element_count()
+  guard count >= 0 && count <= 0x7FFFFFFFL / datatype.size.to_int64() else {
+    raise InvalidField("dataset element count is too large")
+  }
+  if count == 0L {
+    return true
+  }
+  let max_elements = 1048576 / datatype.size
+  let elements_per_block = if max_elements > 0 { max_elements } else { 1 }
+  let total = count.to_int()
+  let mut index = 0
+  while index < total {
+    let remaining = total - index
+    let elements = if remaining < elements_per_block {
+      remaining
+    } else {
+      elements_per_block
+    }
+    let indices : Array[UInt64] = Array::make(elements, 0UL)
+    for element in 0..<elements {
+      indices[element] = (index + element).to_uint64()
+    }
+    let payload = self.read_virtual_dataset_indices_payload(
+      "",
+      header,
+      metadata,
+      indices,
+      None,
+      "",
+      0,
+      bounded=true,
+    ) catch {
+      UnsupportedFeature(_) => return false
+      error => raise error
+    }
+    guard payload.length() == elements * datatype.size else {
+      raise InvalidField("virtual dataset payload has an invalid size")
+    }
+    for element in 0..<elements {
+      visit(payload, element * datatype.size)
+    }
+    index = index + elements
+  }
+  true
 }
 
 ///|

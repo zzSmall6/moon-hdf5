@@ -314,15 +314,17 @@ scratch tables for chunked patches (sparse index bookkeeping, but payloads and
 grid traversal follow dataset shape), attribute values, layout/index metadata,
 and decoded heap batches during heavily nested variable-length/reference
 shrinking. Variable-length/reference reachability scans stream compact/contiguous
-values in bounded blocks and chunked values one chunk at a time for bytes- and
-source-backed files; external raw and virtual layouts retain the conservative
-fallback. Sparse 16 GB logical extents are tested under a 1 GB process
-address-space limit, but file images and index records are still in memory.
+values in bounded blocks, chunked values one chunk at a time and directly
+addressable same-file virtual mappings in bounded blocks for bytes- and
+source-backed files; external raw and non-streamable virtual mappings retain the
+conservative fallback. Sparse 16 GB logical extents are tested under a 1 GB
+process address-space limit, but file images and index records are still in
+memory.
 
 ## Verification
 
 Tests run on wasm and native against committed h5py/hdf5storage fixtures.
 `scripts/release_check.sh` adds interface/format/documentation/package checks,
-writer/editor demos, 666 tests per target and independent h5py 3.13.0/HDF5
+writer/editor demos, 669 tests per target and independent h5py 3.13.0/HDF5
 1.14.6 interoperability. See [audit.md](audit.md) for the evidence matrix and
 [testdata/README.md](../testdata/README.md) for fixture provenance.

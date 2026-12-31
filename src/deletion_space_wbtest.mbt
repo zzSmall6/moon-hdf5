@@ -817,3 +817,141 @@ test "source chunk record collection matches bytes-backed records" {
   }
   assert_true(compared > 0)
 }
+
+///|
+test "same-file virtual references stream with bounded reads" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [32UL], Int32Values(Array::make(32, 3)))
+  writer.add_dataset("/other", [4UL], Int32Values([4, 5, 6, 7]))
+  let refs : Array[String?] = Array::make(140000, None)
+  refs[139999] = Some("/target")
+  writer.add_dataset("/source", [140000UL], ObjectReferenceValues(refs))
+  writer.add_virtual_dataset(
+    "/view",
+    [140000UL],
+    Datatype::write_object_reference(),
+    [
+      {
+        source_file: ".",
+        source_dataset: "/source",
+        source_selection: RegionAll,
+        virtual_selection: RegionAll,
+      },
+    ],
+  )
+  let bytes = writer.encode()
+  let file = Hdf5File::parse(bytes)
+  let target_address = file.resolve("/target").address
+  let targets = file.reachable_reference_targets()
+  assert_true(targets.contains(target_address))
+  let view = file.resolve("/view")
+  let view_header = file.object_header_at(view.address)
+  let view_metadata = file.read_dataset_metadata("/view")
+  let offsets : Array[Int32] = []
+  let visit = fn(payload : Bytes, offset : Int32) -> Unit raise Hdf5Error {
+    guard offset >= 0 else {
+      raise InvalidField("virtual dataset element offset is negative")
+    }
+    payload.length() |> ignore
+    offsets.push(offset)
+  }
+  assert_true(file.stream_dataset_elements(view_header, view_metadata, visit))
+  assert_eq(offsets.length(), 140000)
+  assert_eq(offsets[0], 0)
+  let heap_refs : Array[UInt64] = []
+  file.object_global_heap_refs(view_header, heap_refs)
+  assert_true(heap_refs.is_empty())
+  let source = CountingSource::{
+    bytes,
+    reads: 0,
+    requested: 0UL,
+    largest_read: 0,
+  }
+  let sources : Array[&Hdf5Source] = [source]
+  let source_file = Hdf5File::parse_source(sources[0])
+  let source_targets = source_file.reachable_reference_targets()
+  assert_true(source_targets.contains(target_address))
+  assert_true(source.largest_read <= 1048576)
+  let free = raw_allocation_free_total(file)
+  let after_target = Hdf5File::parse(file.delete_object("/target"))
+  assert_eq(raw_allocation_free_total(after_target), free)
+  assert_true(!after_target.exists("/target"))
+  let other_raw = file.read_dataset_metadata("/other").layout.data_size
+  let after_other = Hdf5File::parse(after_target.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free + other_raw)
+}
+
+///|
+test "same-file virtual vlen values preserve global heap reachability" {
+  let writer = Hdf5Writer::new()
+  writer.add_dataset(
+    "/names",
+    [3UL],
+    VariableStringValues(["alpha", "月亮", "gamma"]),
+  )
+  writer.add_virtual_dataset("/view", [3UL], Datatype::write_vlen_string(), [
+    {
+      source_file: ".",
+      source_dataset: "/names",
+      source_selection: RegionAll,
+      virtual_selection: RegionAll,
+    },
+  ])
+  let file = Hdf5File::parse(writer.encode())
+  let names_header = file.object_header_at(file.resolve("/names").address)
+  let view_header = file.object_header_at(file.resolve("/view").address)
+  let names_refs : Array[UInt64] = []
+  file.object_global_heap_refs(names_header, names_refs)
+  assert_true(!names_refs.is_empty())
+  let view_refs : Array[UInt64] = []
+  file.object_global_heap_refs(view_header, view_refs)
+  assert_eq(view_refs, names_refs)
+}
+
+///|
+test "cross-file virtual layouts retain conservative fallback" {
+  let writer = Hdf5Writer::new()
+  writer.set_file_space_reserve(32768)
+  writer.add_dataset("/target", [32UL], Int32Values(Array::make(32, 3)))
+  writer.add_dataset("/other", [4UL], Int32Values([4, 5, 6, 7]))
+  writer.add_dataset("/source", [1UL], ObjectReferenceValues([Some("/target")]))
+  writer.add_virtual_dataset(
+    "/view",
+    [1UL],
+    Datatype::write_object_reference(),
+    [
+      {
+        source_file: "external.h5",
+        source_dataset: "/source",
+        source_selection: RegionAll,
+        virtual_selection: RegionAll,
+      },
+    ],
+  )
+  let file = Hdf5File::parse(writer.encode())
+  let view_header = file.object_header_at(file.resolve("/view").address)
+  let view_metadata = file.read_dataset_metadata("/view")
+  let visited : Array[Int32] = []
+  let visit = fn(payload : Bytes, offset : Int32) -> Unit raise Hdf5Error {
+    guard offset >= 0 else {
+      raise InvalidField("virtual dataset element offset is negative")
+    }
+    payload.length() |> ignore
+    visited.push(offset)
+  }
+  assert_true(!file.stream_dataset_elements(view_header, view_metadata, visit))
+  assert_true(visited.is_empty())
+  let error = try {
+    file.reachable_reference_targets() |> ignore
+    None
+  } catch {
+    error => Some(error)
+  }
+  assert_true(error is Some(UnsupportedFeature(_)))
+  let free = raw_allocation_free_total(file)
+  let other_raw = file.read_dataset_metadata("/other").layout.data_size
+  assert_true(other_raw > 0UL)
+  let after_other = Hdf5File::parse(file.delete_object("/other"))
+  assert_eq(raw_allocation_free_total(after_other), free)
+}

@@ -77,10 +77,12 @@ Single dataset/selection results and ordinary writer inputs remain resident;
 iterators and source callbacks bound value buffers. Chunk-patch index bookkeeping
 scales with stored or updated chunks, while patched payloads and logical-grid
 traversal still follow the dataset shape. Variable-length/reference reachability
-scans stream compact/contiguous values in bounded blocks and chunked values one
-chunk at a time for bytes- and source-backed files; external raw and virtual
-layouts keep the conservative fallback. Variable-length streaming still plans
-global heaps. External files and custom filters require caller registration.
+scans stream compact/contiguous values in bounded blocks, chunked values one
+chunk at a time and directly addressable same-file virtual mappings in bounded
+blocks for bytes- and source-backed files; external raw and non-streamable
+virtual mappings keep the conservative fallback. Variable-length streaming
+still plans global heaps. External files and custom filters require caller
+registration.
 Exact format, conversion and memory limits are in the compatibility matrix;
 malformed-input detection is not exhaustive.
 
@@ -95,7 +97,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 ```
 
 The release gate checks interfaces, formatting, documentation, package contents,
-666 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
+669 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
 The [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry
 version.

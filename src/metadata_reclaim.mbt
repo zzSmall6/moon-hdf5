@@ -1186,6 +1186,7 @@ fn Hdf5File::stream_dataset_elements(
       true
     }
     2 => self.stream_chunked_dataset_elements(header, metadata, visit)
+    3 => self.stream_virtual_dataset_elements(header, metadata, visit)
     _ => false
   }
 }
