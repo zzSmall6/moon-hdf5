@@ -1,6 +1,6 @@
 # Compatibility
 
-moon-hdf5 1.0.0 implements a verified subset of the HDF5 1.14.6 common-file profile.
+moon-hdf5 0.5.1 implements a verified subset of the HDF5 1.14.6 common-file profile.
 “Supported” means a fixture, test or independent h5py check covers that form.
 This document is the delivery boundary; rationale and evidence are in
 [design.md](design.md) and [audit.md](audit.md).

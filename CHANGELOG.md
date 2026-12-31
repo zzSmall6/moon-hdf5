@@ -1,12 +1,12 @@
 # Changelog
 
-Notable changes to `moon-hdf5` are recorded here. The 1.0 line targets the
+Notable changes to `moon-hdf5` are recorded here. The 0.5.1 release targets the
 documented HDF5 1.14.6 common-file profile in
 [docs/compatibility.md](docs/compatibility.md), not complete libhdf5 equivalence.
 
-## 1.0.0 - 2026-12-31
+## 0.5.1 - 2026-12-31
 
-First 1.0 release for the documented common-file profile.
+Patch release on the 0.5 line for the documented common-file profile.
 
 ### Highlights
 
@@ -29,15 +29,15 @@ First 1.0 release for the documented common-file profile.
 - **Compaction:** `compact()` and `compact_to()` rebuild only reachable objects
   and omit stale headers, heaps, index pages, replaced chunks and holes.
 
-### Migration from 0.5.x
+### Migration from 0.5.0
 
 - **Source compatibility:** the generated public interface in
   `src/pkg.generated.mbti` is unchanged from the 0.5.0 baseline. Existing callers
   should compile without public signature changes.
 - **Dependency update:** update the dependency to
-  `Zz04321/moon-hdf5@1.0.0` and run `moon update`. MoonBit 0.10.19 or newer is
+  `Zz04321/moon-hdf5@0.5.1` and run `moon update`. MoonBit 0.10.19 or newer is
   still required; native builds still need a C compiler.
-- **Byte output may change:** 1.0.0 reclaims additional superseded metadata,
+- **Byte output may change:** 0.5.1 reclaims additional superseded metadata,
   SOHM/fractal-heap storage, fixed/extensible-array structure pages, chunk
   indexes and global heaps, and streams reachability scans in bounded blocks.
   Logical values, links and references remain the contract; do not compare raw
@@ -51,11 +51,11 @@ First 1.0 release for the documented common-file profile.
   best-effort.
 - **Scope is unchanged:** SWMR, MPI/parallel HDF5, non-seekable output, arbitrary
   background garbage collection and complete libhdf5 equivalence remain outside
-  the 1.0.0 common-file profile.
+  the 0.5.1 common-file profile.
 
 ### Verification
 
-The 1.0.0 release gate is `scripts/release_check.sh` with h5py 3.13.0 and HDF5
+The 0.5.1 release gate is `scripts/release_check.sh` with h5py 3.13.0 and HDF5
 1.14.6. At release time it runs 669 tests on wasm and native, writer/editor
 demos, package and documentation checks, and independent interoperability
 verification.
