@@ -2,6 +2,9 @@
 priv struct ChunkSpacePatch {
   raw : RawSpaceState
   mut changed : Bool
+  mut deferred : Bool
+  mut raw_releases : Array[Hdf5FreeSection]
+  mut metadata_releases : Array[Hdf5FreeSection]
 }
 
 ///|
@@ -71,7 +74,13 @@ fn Hdf5File::chunk_space_patch(
       raise InvalidField("live chunk storage overlaps recorded free space")
     }
   }
-  Some({ raw, changed: false, })
+  Some({
+    raw,
+    changed: false,
+    deferred: false,
+    raw_releases: [],
+    metadata_releases: [],
+  })
 }
 
 ///|
@@ -112,12 +121,66 @@ fn finish_chunk_space_patch(
   space : ChunkSpacePatch?,
 ) -> Bytes raise Hdf5Error {
   let state = match space {
-    Some(state) if state.changed => state
+    Some(state) if state.changed || state.deferred => state
     _ => return bytes
+  }
+  if state.deferred &&
+    state.raw_releases.is_empty() &&
+    state.metadata_releases.is_empty() {
+    return bytes
   }
   let file = Hdf5File::parse(bytes)
   let output = bytes.to_fixedarray()
   let tail = @buffer.Buffer::Buffer()
-  file.commit_raw_space_state(state.raw, output, tail)
+  if state.deferred {
+    let info = match file.file_space_info() {
+      Some(info) if supports_persisted_raw_space(info) => info
+      _ =>
+        raise InvalidField(
+          "deferred storage release requires persistent file space",
+        )
+    }
+    let raw = file.raw_space_state(info)
+    let combined = state.raw_releases.copy()
+    for section in state.metadata_releases {
+      combined.push(section)
+    }
+    space_validate_regions(combined)
+    file.validate_raw_space_release(state.raw_releases, raw)
+    file.validate_metadata_release(state.metadata_releases, raw)
+    for section in state.raw_releases {
+      raw.release(section.address, section.size)
+    }
+    for section in state.metadata_releases {
+      raw.release_metadata(section.address, section.size)
+    }
+    file.commit_raw_space_state(raw, output, tail)
+  } else {
+    file.commit_raw_space_state(state.raw, output, tail)
+  }
   file.finish_appended_image(output, tail)
+}
+
+///|
+fn Hdf5File::validate_raw_space_release(
+  self : Hdf5File,
+  regions : Array[Hdf5FreeSection],
+  raw : RawSpaceState,
+) -> Unit raise Hdf5Error {
+  let file_size = self.bytes.length().to_uint64()
+  for region in regions {
+    guard region.address <= file_size &&
+      region.size <= file_size - region.address else {
+      raise InvalidField("raw release lies outside the file")
+    }
+    self.space_read(region.address, region.size.to_int()) |> ignore
+    guard !raw.all_managers.any(manager => {
+      manager.sections.any(free => {
+        region.address < free.address + free.size &&
+        free.address < region.address + region.size
+      })
+    }) else {
+      raise InvalidField("raw release overlaps recorded free space")
+    }
+  }
 }

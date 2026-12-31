@@ -11,6 +11,17 @@ from verify_shrink_space import resize
 from verify_space_reuse import sections
 
 
+def assert_raw_sections_free(handle: h5py.File, removed: list) -> None:
+    userblock = handle.userblock_size
+    regions = sections(handle)
+    for item in removed:
+        address = item.byte_offset - userblock
+        assert any(
+            start <= address and address + item.size <= start + size
+            for start, size in regions
+        ), f"removed chunk {address}+{item.size} is not in free sections {regions}"
+
+
 def verify() -> None:
     if h5py.version.hdf5_version != "1.14.6":
         raise SystemExit("array shrink verification requires HDF5 1.14.6")
@@ -44,15 +55,19 @@ def verify() -> None:
                     with h5py.File(source, "r") as handle:
                         free = handle.id.get_freespace()
                         target = handle["data"]
-                        released = sum(target.id.get_chunk_info(index).size
-                                       for index in range(target.id.get_num_chunks())
-                                       if (index >= 2 if swizzled else
-                                           target.id.get_chunk_info(index).chunk_offset[axis] >= 2))
+                        removed = [
+                            target.id.get_chunk_info(index)
+                            for index in range(target.id.get_num_chunks())
+                            if (index >= 2 if swizzled else
+                                target.id.get_chunk_info(index).chunk_offset[axis] >= 2)
+                        ]
+                        released = sum(item.size for item in removed)
                     resize(source, small, "swizzled-small" if swizzled else "small")
                     with h5py.File(small, "r") as handle:
                         current_free = handle.id.get_freespace()
-                        assert released <= current_free <= free + released
+                        assert released <= current_free
                         assert sum(size for _, size in sections(handle)) == current_free
+                        assert_raw_sections_free(handle, removed)
                         assert handle["data"].id.get_num_chunks() == 2
                         np.testing.assert_array_equal(handle["data"][:], values[:, :2] if swizzled else values[:2])
                     resize(small, grown, "large")
@@ -69,7 +84,18 @@ def verify() -> None:
                     with h5py.File(grown, "r") as handle:
                         np.testing.assert_array_equal(handle["alias"][:], values)
                     if not swizzled:
+                        with h5py.File(source, "r") as handle:
+                            all_chunks = [
+                                handle["data"].id.get_chunk_info(index)
+                                for index in range(handle["data"].id.get_num_chunks())
+                            ]
+                        released_all = sum(item.size for item in all_chunks)
                         resize(source, small, "empty")
+                        with h5py.File(small, "r") as handle:
+                            current_free = handle.id.get_freespace()
+                            assert released_all <= current_free
+                            assert sum(size for _, size in sections(handle)) == current_free
+                            assert_raw_sections_free(handle, all_chunks)
                         resize(small, grown, "large")
                         with h5py.File(grown, "r+") as handle:
                             np.testing.assert_array_equal(handle["data"][:], np.full((4, 4), -1))
@@ -89,13 +115,18 @@ def verify() -> None:
         with h5py.File(source, "r") as handle:
             free = handle.id.get_freespace()
             target = handle["data"]
-            released = sum(target.id.get_chunk_info(index).size
-                           for index in range(target.id.get_num_chunks())
-                           if target.id.get_chunk_info(index).chunk_offset[0] >= 131072)
+            removed = [
+                target.id.get_chunk_info(index)
+                for index in range(target.id.get_num_chunks())
+                if target.id.get_chunk_info(index).chunk_offset[0] >= 131072
+            ]
+            released = sum(item.size for item in removed)
         resize(source, small, "paged-small")
         with h5py.File(small, "r") as handle:
             current_free = handle.id.get_freespace()
-            assert released <= current_free <= free + released
+            assert released <= current_free
+            assert sum(size for _, size in sections(handle)) == current_free
+            assert_raw_sections_free(handle, removed)
             assert handle["data"].id.get_num_chunks() == 6
         resize(small, grown, "paged-large")
         with h5py.File(grown, "r+") as handle:

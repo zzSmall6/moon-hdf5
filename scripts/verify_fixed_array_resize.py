@@ -12,6 +12,7 @@ from verify_shrink_space import resize
 def create_file(path: Path, width: int) -> h5py.File:
     fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
     fcpl.set_sizes(width, 8)
+    fcpl.set_file_space_strategy(h5py.h5f.FSPACE_STRATEGY_FSM_AGGR, True, 1)
     fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
     fapl.set_libver_bounds(h5py.h5f.LIBVER_LATEST, h5py.h5f.LIBVER_LATEST)
     fid = h5py.h5f.create(
@@ -24,6 +25,8 @@ def check_numeric(directory: Path, width: int, filtered: bool, big_endian: bool)
     source = directory / f"numeric-{width}-{filtered}-{big_endian}.h5"
     small = source.with_suffix(".small.h5")
     grown = source.with_suffix(".grown.h5")
+    empty = source.with_suffix(".empty.h5")
+    lifted = source.with_suffix(".lifted.h5")
     dtype = ">i4" if big_endian else "<i4"
     values = np.arange(16, dtype=dtype).reshape(4, 4)
     filters = {"compression": "gzip", "shuffle": True} if filtered else {}
@@ -58,6 +61,26 @@ def check_numeric(directory: Path, width: int, filtered: bool, big_endian: bool)
     with h5py.File(grown, "r") as handle:
         np.testing.assert_array_equal(handle["data"][3, :], [42] * 4)
         np.testing.assert_array_equal(handle["later"][:], np.arange(64))
+        grown_free = handle.id.get_freespace()
+        remaining = sum(
+            handle["data"].id.get_chunk_info(index).size
+            for index in range(handle["data"].id.get_num_chunks())
+        )
+    resize(grown, empty, "empty")
+    with h5py.File(empty, "r") as handle:
+        assert handle["data"].shape == (0, 4)
+        assert handle["data"].id.get_num_chunks() == 0
+        assert handle.id.get_freespace() > grown_free + remaining
+    resize(empty, lifted, "large")
+    with h5py.File(lifted, "r+") as handle:
+        np.testing.assert_array_equal(
+            handle["data"][:], np.full((4, 4), -1, dtype=dtype)
+        )
+        handle["data"][1, 1] = 99
+    with h5py.File(lifted, "r") as handle:
+        expected_empty = np.full((4, 4), -1, dtype=dtype)
+        expected_empty[1, 1] = 99
+        np.testing.assert_array_equal(handle["data"][:], expected_empty)
 
 
 def nested_text(value) -> list[str]:

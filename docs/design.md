@@ -180,8 +180,11 @@ non-fill value requires them.
 Raw-space changes use a transaction-local manager state. Missing chunks and
 growing filtered chunks allocate from existing free sections or append;
 replaced storage and shrink tails are held until every index update succeeds.
-The final image coalesces releases and rewrites FSHD/FSSE data once. A patch
-never overwrites input bytes still needed by a later chunk.
+When a resize both edits chunk-index structure and releases raw storage, those
+releases are deferred and validated against the final image before the
+free-space managers commit them together. The final image coalesces releases
+and rewrites FSHD/FSSE data once. A patch never overwrites input bytes still
+needed by a later chunk.
 
 `file_space_info` reads explicit allocation settings from the superblock
 extension; `free_space_managers` reads file-client FSHD/FSSE metadata and checks
@@ -222,8 +225,19 @@ regrowing returns fill values in discarded regions. Single-chunk and
 fixed-array datasets stay within declared maxima; a zero single-chunk extent
 clears its entry so regrowth reads fill. Implicit indexes keep their bounded
 maximum-grid span, fill discarded/newly exposed cells, and allocate the span
-when growing from a zero extent. `append_dataset` applies the same growth
-initialization at the trailing corner.
+when growing from a zero extent.
+
+Fixed-array shrink clears out-of-range slots and repairs each affected page or
+data-block checksum. When no allocated chunk remains, the fixed-array header's
+data-block address is cleared and the entire data-block extent is returned to
+metadata free space. Extensible-array shrink removes data blocks with no
+retained chunk, removes super blocks with no retained child, and clears each
+child pointer plus only that child's packed page-bitmap bits. When no index
+entry, data block or super block remains, the index block is released and the
+header index address is cleared. EAHD block counts, sizes, maximum set and
+realized element count are updated after each completed structure change, while
+retained data blocks clear only discarded slots. `append_dataset` applies the
+same growth initialization at the trailing corner.
 
 Shrinking discards removed values permanently. Heap-backed boundary values are
 cloned into independent global-heap objects so later HDF5 overwrites cannot
@@ -309,6 +323,6 @@ address-space limit, but file images and index records are still in memory.
 
 Tests run on wasm and native against committed h5py/hdf5storage fixtures.
 `scripts/release_check.sh` adds interface/format/documentation/package checks,
-writer/editor demos, 663 tests per target and independent h5py 3.13.0/HDF5
+writer/editor demos, 666 tests per target and independent h5py 3.13.0/HDF5
 1.14.6 interoperability. See [audit.md](audit.md) for the evidence matrix and
 [testdata/README.md](../testdata/README.md) for fixture provenance.

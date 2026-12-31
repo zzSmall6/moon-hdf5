@@ -22,7 +22,8 @@ fn Hdf5File::prepare_shrunk_storage(
   if !shrinking {
     return (self.bytes, None)
   }
-  let state = self.prepare_deleted_storage(node)
+  let state = self.prepare_deleted_storage(node, allow_empty=true)
+  let reclaim = state is Some(_)
   let filters = match header.first(msg_filter_pipeline) {
     Some(message) => parse_filters(message, custom_filters=self.custom_filters)
     None => []
@@ -41,6 +42,7 @@ fn Hdf5File::prepare_shrunk_storage(
   let removed : Array[Hdf5FreeSection] = []
   if state is Some(state) {
     state.raw.reset()
+    state.changed = false
   }
   let absent = btree_v1_undefined_address(self.superblock.offset_size)
   for record in records {
@@ -63,37 +65,44 @@ fn Hdf5File::prepare_shrunk_storage(
       kept.push(record)
     }
   }
-  if removed.is_empty() {
-    return (self.bytes, None)
-  }
-  if state is Some(state) {
-    for section in removed {
-      state.raw.release(section.address, section.size)
-    }
-    state.changed = true
-  }
+  let mut prepared = self.bytes
+  let mut metadata_releases : Array[Hdf5FreeSection] = []
   if metadata.layout.chunk_index is ExtensibleArray(_) {
-    return (
-      self.clear_shrunk_array_records(metadata, records, dimensions),
-      state,
+    let (bytes, releases) = self.clear_shrunk_array_records(
+      metadata, records, dimensions, reclaim,
     )
-  }
-  if metadata.layout.chunk_index is FixedArray(_) {
-    return (self.clear_shrunk_fixed_array_records(records, dimensions), state)
-  }
-  if metadata.layout.chunk_index is Single(_, _) {
-    return (self.clear_shrunk_single_chunk_records(header, metadata), state)
-  }
-  (
-    self.rebuild_existing_chunk_tree(
+    prepared = bytes
+    metadata_releases = releases
+  } else if metadata.layout.chunk_index is FixedArray(_) {
+    let (bytes, releases) = self.clear_shrunk_fixed_array_records(
+      metadata, records, dimensions, reclaim,
+    )
+    prepared = bytes
+    metadata_releases = releases
+  } else if removed.is_empty() {
+    return (self.bytes, None)
+  } else if metadata.layout.chunk_index is Single(_, _) {
+    prepared = self.clear_shrunk_single_chunk_records(header, metadata)
+  } else {
+    prepared = self.rebuild_existing_chunk_tree(
       header,
       metadata,
       kept,
       self.bytes.to_fixedarray(),
       @buffer.Buffer::Buffer(),
-    ),
-    state,
-  )
+    )
+  }
+  if state is Some(state) {
+    if !removed.is_empty() || !metadata_releases.is_empty() {
+      state.changed = false
+      state.deferred = true
+      state.raw_releases = removed
+      state.metadata_releases = metadata_releases
+      return (prepared, Some(state))
+    }
+    return (prepared, None)
+  }
+  (prepared, None)
 }
 
 ///|

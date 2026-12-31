@@ -424,6 +424,7 @@ fn Hdf5File::deletion_raw_sections(
 fn Hdf5File::prepare_deleted_storage(
   self : Hdf5File,
   target : Hdf5Node,
+  allow_empty~ : Bool = false,
 ) -> ChunkSpacePatch? raise Hdf5Error {
   if target.kind != Dataset {
     return None
@@ -441,6 +442,15 @@ fn Hdf5File::prepare_deleted_storage(
   )
   let released = self.deletion_raw_sections(header, metadata)
   if released.is_empty() {
+    if allow_empty {
+      return Some({
+        raw,
+        changed: false,
+        deferred: false,
+        raw_releases: [],
+        metadata_releases: [],
+      })
+    }
     return None
   }
   let nodes = self.walk()
@@ -506,7 +516,13 @@ fn Hdf5File::prepare_deleted_storage(
   for section in released {
     raw.release(section.address, section.size)
   }
-  Some({ raw, changed: true, })
+  Some({
+    raw,
+    changed: true,
+    deferred: false,
+    raw_releases: [],
+    metadata_releases: [],
+  })
 }
 
 ///|

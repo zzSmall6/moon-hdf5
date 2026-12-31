@@ -9,7 +9,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 - Targets: wasm and native.
 - Interoperability baseline: h5py 3.13.0 with HDF5 1.14.6.
 - Release gate: `scripts/release_check.sh`.
-- Verification baseline: 663 tests per target, writer/editor demos and
+- Verification baseline: 666 tests per target, writer/editor demos and
   independent h5py checks.
 
 ## Verified safety controls
@@ -85,9 +85,10 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
   and virtual datasets still require a resolver in the edit path and retain the
   conservative fallback.
 - **Structural retention.** In-place edits reclaim replaced v1/v2 chunk-B-tree
-  metadata, document-owned continuations/dense storage, unreferenced SOHM
-  indexes/heaps and unreferenced global heap collections, but
-  fixed/extensible-array structural pages, partially live SOHM index records and
+  metadata, dead fixed-array data blocks, unreferenced extensible-array data,
+  super and index blocks, document-owned continuations/dense storage,
+  unreferenced SOHM indexes/heaps and unreferenced global heap collections.
+  Partially live fixed/extensible pages, partially live SOHM index records and
   unusable alignment fragments can remain. The file is never shortened.
 - **Allocator scope.** Persistent aggregate and paged DRAW/large manager paths
   are implemented for the documented operations; this is not an arbitrary
@@ -99,7 +100,7 @@ boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
 
 ## Evidence
 
-- `scripts/release_check.sh` runs interface/format checks, 663 tests on wasm and
+- `scripts/release_check.sh` runs interface/format checks, 666 tests on wasm and
   native, documentation/package checks, demos and independent h5py verification.
 - Space and reclamation: `verify_free_space.py`,
   `verify_free_space_manager_creation.py`, `verify_space_reuse.py`,
