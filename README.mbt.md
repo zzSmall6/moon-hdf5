@@ -6,7 +6,7 @@ Runs on wasm and native without a native HDF5 dependency.
 ## Install
 
 ```sh
-moon add Zz04321/moon-hdf5@0.5.0
+moon add Zz04321/moon-hdf5@1.0.0
 moon update
 ```
 
@@ -62,7 +62,8 @@ writer.add_attribute("/ids", "unit", [], @lib.FixedStringValues(["items"], 8))
   reserve and user-block settings remain available for continued HDF5 writes.
 
 See the [API](src/pkg.generated.mbti), [compatibility matrix](docs/compatibility.md),
-[design](docs/design.md) and [audit](docs/audit.md) for contracts and evidence.
+[design](docs/design.md), [audit](docs/audit.md) and
+[1.0.0 release and migration notes](CHANGELOG.md) for contracts and evidence.
 
 ## Boundaries
 
@@ -99,8 +100,7 @@ H5PY_PYTHON=/path/to/python ./scripts/release_check.sh
 The release gate checks interfaces, formatting, documentation, package contents,
 669 tests on each target and h5py 3.13.0/HDF5 1.14.6 interoperability. CI pins
 MoonBit `0.10.19+bee578715`. [Fixture regeneration](testdata/README.md).
-The [1.0 candidate gates](docs/1.0-readiness.md) do not change the registry
-version.
+The [1.0 readiness record](docs/1.0-readiness.md) documents the 1.0.0 contract.
 
 ## License
 

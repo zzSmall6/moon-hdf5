@@ -1,8 +1,9 @@
-# Code audit — 0.5.0
+# Code audit — 1.0.0
 
-This document records the current audit of the documented HDF5 1.14.6
+This document records the 1.0.0 audit of the documented HDF5 1.14.6
 common-file subset. [compatibility.md](compatibility.md) defines the delivery
-boundary; [1.0-readiness.md](1.0-readiness.md) defines the separate 1.0 gates.
+boundary; [1.0-readiness.md](1.0-readiness.md) records the 1.0 release gates and
+[CHANGELOG.md](../CHANGELOG.md) records release and migration notes.
 
 ## Baseline
 
@@ -133,6 +134,7 @@ rewritten through h5py 3.13.0/HDF5 1.14.6.
 
 ## Release posture
 
-The package release is 0.5.0. Passing this audit establishes readiness for
-the documented subset, not complete libhdf5 equivalence. Registry version
-changes, tags and MoonCakes publication remain separate release actions.
+The package release is 1.0.0. Passing this audit establishes readiness for
+the documented common-file profile, not complete libhdf5 equivalence. Registry
+publication, tags and MoonCakes release remain separate actions requiring
+explicit approval.
