@@ -275,8 +275,9 @@ fn Hdf5File::initialize_implicit_growth(
 /// sanitized chunks. Heap collections no longer referenced by a surviving value
 /// are released; shared collections remain. Heap sanitization supports
 /// shuffle/deflate. Same-file version-4 object references remain inline.
-/// Replaced v1/v2 B-tree metadata is reused or released; fixed/extensible-array
-/// structural pages remain. Mixed growth/shrink retains only the intersection
+/// Replaced v1/v2 B-tree metadata is reused or released; dead fixed-array data
+/// blocks and unreferenced extensible-array data, super and index blocks are
+/// reclaimed. Mixed growth/shrink retains only the intersection
 /// of the old and new extents.
 ///
 /// Only bytes-backed files and chunked datasets with a single-chunk, implicit,

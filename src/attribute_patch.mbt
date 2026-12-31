@@ -396,8 +396,8 @@ fn Hdf5File::rebuild_patched_attribute(
 /// attributes are rejected before any output bytes are changed. Shared attribute
 /// messages, filtered fractal-heap records, and tiny dense records are rebuilt
 /// as a local attribute collection; this may change compact/dense storage and
-/// drops metadata-heap filters from the rebuilt collection. Adding, removing or
-/// renaming attributes is not supported.
+/// drops metadata-heap filters from the rebuilt collection. This operation does
+/// not add, remove or rename attributes.
 pub fn Hdf5File::patch_attribute_values(
   self : Hdf5File,
   path : String,
